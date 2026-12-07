@@ -122,10 +122,43 @@ void MagicDealrAudioProcessorEditor::selectModule (ModuleId id)
 void MagicDealrAudioProcessorEditor::refreshAll()
 {
     strip.refresh();
+    updatePhysics();
     refreshPresetName();
     refreshABButtons();
     undoBtn.setEnabled (processor.getUndoManager().canUndo());
     redoBtn.setEnabled (processor.getUndoManager().canRedo());
+}
+
+void MagicDealrAudioProcessorEditor::updatePhysics()
+{
+    // Every running module changes one law of the Matter Chamber, by how hard it works.
+    auto& a = processor.getAnalysis();
+    auto& apvts = processor.getState();
+    auto amountOf = [this] (ModuleId id) { return processor.isModuleOn (id) ? processor.getEffectiveAmount (id) : 0.0f; };
+    auto value = [&apvts] (const char* id) { auto* v = apvts.getRawParameterValue (id); return v != nullptr ? v->load() : 0.0f; };
+
+    md::ui::MatterVisualizer::Physics p;
+    p.density = amountOf (ModuleId::pitch) * juce::jlimit (-1.0f, 1.0f, value ("pit_semis") / 24.0f);
+    if (processor.isModuleOn (ModuleId::breaker))
+    {
+        p.flow = a.breakerFlow.load();
+        p.squash = 1.0f - a.breakerGain.load();
+        p.pan = a.breakerPan.load();
+    }
+    p.satellites = amountOf (ModuleId::rebotes);
+    p.hits = a.rebotesHits.load();
+    p.heat = amountOf (ModuleId::saturation);
+    const int satMode = juce::roundToInt (value ("sat_mode"));
+    p.heatMode = satMode == 3 ? 1 : (satMode == 4 ? 2 : 0);
+    p.currents = amountOf (ModuleId::tape) * juce::jlimit (0.0f, 1.0f, 0.3f + value ("tap_wow") + value ("tap_flutter"));
+    p.dust = amountOf (ModuleId::tape) * juce::jlimit (0.0f, 1.0f, value ("tap_noise") * 2.0f + 0.15f);
+    p.layers = amountOf (ModuleId::enhancer);
+    p.sparkle = amountOf (ModuleId::sparkless) > 0.0f ? juce::jlimit (0.15f, 1.0f, (float) a.activeGrains.load() / 24.0f) * amountOf (ModuleId::sparkless) : 0.0f;
+    p.ghosts = amountOf (ModuleId::delay) > 0.0f ? juce::jlimit (0.0f, 1.0f, 0.25f + a.delayEcho.load() * 8.0f) * juce::jmin (1.0f, amountOf (ModuleId::delay) * 1.5f) : 0.0f;
+    p.fog = amountOf (ModuleId::reverb) > 0.0f ? juce::jlimit (0.0f, 1.0f, 0.2f + a.reverbLevel.load() * 8.0f) * juce::jmin (1.0f, amountOf (ModuleId::reverb) * 1.5f) : 0.0f;
+    p.frozen = processor.isModuleOn (ModuleId::reverb) && value ("rev_freeze") > 0.5f;
+    p.polarity = amountOf (ModuleId::wider);
+    chamber.setPhysics (p);
 }
 
 void MagicDealrAudioProcessorEditor::refreshPresetName()
@@ -169,6 +202,7 @@ void MagicDealrAudioProcessorEditor::timerCallback()
     meter.push (a.inPeakL.exchange (0.0f), a.inPeakR.exchange (0.0f), a.outPeakL.exchange (0.0f), a.outPeakR.exchange (0.0f),
                 a.limiterReduction.load());
     strip.refresh();
+    updatePhysics();
 
     // One undo step per gesture: a new transaction whenever no mouse button is held.
     auto& undo = processor.getUndoManager();

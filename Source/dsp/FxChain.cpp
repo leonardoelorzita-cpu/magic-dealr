@@ -25,6 +25,8 @@ void FxChain::prepare (double sr, int maxBlockSize, int numChannels)
     for (int i = 0; i < numModules; ++i)
     {
         modules[(size_t) i]->prepare (sr, maxBlockSize);
+        latency[(size_t) i] = modules[(size_t) i]->getLatencySamples();
+        for (auto& d : dryDelay[(size_t) i]) d.setMaxDelay (juce::jmax (4, latency[(size_t) i] + 4));
         onGain[(size_t) i].reset (sr, 0.020);
         mixGain[(size_t) i].reset (sr, 0.030);
     }
@@ -37,6 +39,7 @@ void FxChain::reset()
     for (int i = 0; i < numModules; ++i)
     {
         modules[(size_t) i]->reset();
+        for (auto& d : dryDelay[(size_t) i]) d.reset();
         onGain[(size_t) i].setCurrentAndTargetValue (0.0f);
         running[(size_t) i] = false;
     }
@@ -63,12 +66,26 @@ void FxChain::runModule (int id, juce::AudioBuffer<float>& buffer, int numSample
     if (! running[(size_t) id])
     {
         modules[(size_t) id]->reset();   // starts clean every time it is switched on
+        for (auto& d : dryDelay[(size_t) id]) d.reset();
         running[(size_t) id] = true;
     }
 
-    const int channels = buffer.getNumChannels();
+    const int channels = juce::jmin (buffer.getNumChannels(), dry.getNumChannels());
+    const int lat = latency[(size_t) id];
     for (int ch = 0; ch < channels; ++ch)
-        dry.copyFrom (ch, 0, buffer, ch, 0, numSamples);
+    {
+        if (lat > 0 && ch < 2)
+        {
+            auto& line = dryDelay[(size_t) id][(size_t) ch];
+            const float* in = buffer.getReadPointer (ch);
+            float* out = dry.getWritePointer (ch);
+            for (int i = 0; i < numSamples; ++i) { line.push (in[i]); out[i] = line.readInt (lat + 1); }
+        }
+        else
+        {
+            dry.copyFrom (ch, 0, buffer, ch, 0, numSamples);
+        }
+    }
 
     modules[(size_t) id]->process (buffer, numSamples, context, juce::jlimit (0.0f, 1.0f, c.amount));
 
@@ -136,7 +153,8 @@ void FxChain::process (juce::AudioBuffer<float>& buffer, int numSamples, const B
 int FxChain::getLatencySamples() const
 {
     int total = 0;
-    for (auto& m : modules) total += m->getLatencySamples();
+    for (int i = 0; i < numModules; ++i)
+        if (running[(size_t) i]) total += latency[(size_t) i];
     return total;
 }
 
@@ -144,7 +162,7 @@ double FxChain::getTailSeconds() const
 {
     double tail = 0.0;
     for (auto& m : modules) tail += m->getTailSeconds();
-    return tail;
+    return juce::jmin (tail, 30.0);
 }
 
 } // namespace md

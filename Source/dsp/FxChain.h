@@ -2,6 +2,7 @@
 
 #include "FxModule.h"
 #include "Modules.h"
+#include "DspUtil.h"
 #include <atomic>
 #include <memory>
 
@@ -35,6 +36,7 @@ public:
     void process (juce::AudioBuffer<float>& buffer, int numSamples, const BlockContext& context,
                   const std::array<ModuleControls, numModules>& controls);
 
+    /** Latency of the modules that are running now (what the host must compensate). */
     int getLatencySamples() const;
     double getTailSeconds() const;
     bool isModuleRunning (ModuleId id) const { return running[(size_t) id]; }
@@ -48,6 +50,8 @@ private:
     std::array<bool, numModules> running {};
 
     juce::AudioBuffer<float> dry, chainInput;
+    std::array<std::array<dsp::DelayLine, 2>, numModules> dryDelay;   // aligns each module's dry with its latency
+    std::array<int, numModules> latency {};
     std::atomic<juce::uint64> pendingOrder, activeOrder;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> swapGain;
     bool swapping = false;

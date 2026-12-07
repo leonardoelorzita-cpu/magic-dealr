@@ -10,6 +10,8 @@ namespace md::params
     inline constexpr const char* outputGain = "out_gain";
     inline constexpr const char* mix        = "mix";
     inline constexpr const char* limiter    = "limiter";
+    inline constexpr const char* lowCut     = "master_lowcut";
+    inline constexpr const char* highCut    = "master_highcut";
 
     // Macros
     inline constexpr int numMacros = 4;
@@ -20,6 +22,18 @@ namespace md::params
     juce::String onId (ModuleId id);
     juce::String amountId (ModuleId id);
     juce::String mixId (ModuleId id);
+
+    /** A control shown in the effect panel. Its kind (knob, menu, switch) comes from the parameter type. */
+    struct ControlSpec
+    {
+        const char* id;
+        const char* label;
+        bool advanced;     // false = main page, true = the "more" page
+        const char* tooltip;
+    };
+
+    /** The effect's own controls, in panel order (amount and mix are always shown first). */
+    const std::vector<ControlSpec>& controlsFor (ModuleId id);
 
     juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 }

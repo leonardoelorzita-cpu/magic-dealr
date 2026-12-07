@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "MagicDealrData.h"
+#include "dsp/Effects.h"
 
 using namespace md;
 
@@ -20,6 +21,8 @@ MagicDealrAudioProcessor::MagicDealrAudioProcessor()
     outGainParam = state.getRawParameterValue (params::outputGain);
     mixParam = state.getRawParameterValue (params::mix);
     limiterParam = state.getRawParameterValue (params::limiter);
+    lowCutParam = state.getRawParameterValue (params::lowCut);
+    highCutParam = state.getRawParameterValue (params::highCut);
     for (size_t m = 0; m < params::macros.size(); ++m)
         macroParams[m] = state.getRawParameterValue (params::macros[m]);
     for (auto& mod : moduleTable())
@@ -27,6 +30,23 @@ MagicDealrAudioProcessor::MagicDealrAudioProcessor()
         onParams[(size_t) mod.id] = state.getRawParameterValue (params::onId (mod.id));
         amountParams[(size_t) mod.id] = state.getRawParameterValue (params::amountId (mod.id));
         mixParams[(size_t) mod.id] = state.getRawParameterValue (params::mixId (mod.id));
+    }
+
+    // The ten engines. Each one caches its own parameters and publishes to the Matter Chamber.
+    chain.setModule (ModuleId::rebotes,    std::make_unique<fx::Rebotes>());
+    chain.setModule (ModuleId::breaker,    std::make_unique<fx::Breaker>());
+    chain.setModule (ModuleId::pitch,      std::make_unique<fx::Pitch>());
+    chain.setModule (ModuleId::saturation, std::make_unique<fx::Saturation>());
+    chain.setModule (ModuleId::tape,       std::make_unique<fx::Tape>());
+    chain.setModule (ModuleId::enhancer,   std::make_unique<fx::Enhancer>());
+    chain.setModule (ModuleId::sparkless,  std::make_unique<fx::Sparkless>());
+    chain.setModule (ModuleId::delay,      std::make_unique<fx::Delay>());
+    chain.setModule (ModuleId::reverb,     std::make_unique<fx::Reverb>());
+    chain.setModule (ModuleId::wider,      std::make_unique<fx::Wider>());
+    for (auto& mod : moduleTable())
+    {
+        chain.getModule (mod.id).bind (state);
+        chain.getModule (mod.id).setAnalysis (&analysis);
     }
 
     macroMap.load (juce::String::fromUTF8 (MagicDealrData::macros_json, MagicDealrData::macros_jsonSize));
@@ -64,8 +84,12 @@ void MagicDealrAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     inGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (inGainParam->load()));
     outGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (outGainParam->load()));
     globalMix.setCurrentAndTargetValue (mixParam->load());
+    for (auto& f : masterHp) f.reset();
+    for (auto& f : masterLp) f.reset();
+    lastLowCut = lastHighCut = -1.0f;
 
-    setLatencySamples (chain.getLatencySamples());
+    reportedLatency = chain.getLatencySamples();
+    setLatencySamples (reportedLatency);
 }
 
 void MagicDealrAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -132,6 +156,40 @@ void MagicDealrAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
         effectiveAmount[(size_t) id].store (c.amount);
     }
     chain.process (buffer, numSamples, ctx, controls);
+
+    // Latency follows the modules that are running (Pitch and the oversampled Saturation add some).
+    if (const int latency = chain.getLatencySamples(); latency != reportedLatency)
+    {
+        reportedLatency = latency;
+        setLatencySamples (latency);
+    }
+
+    // Master low / high cut on the processed signal (12 dB/oct), bypassed at the ends of their ranges.
+    const float lowCut = lowCutParam->load(), highCut = highCutParam->load();
+    const double sr = getSampleRate();
+    if (! juce::exactlyEqual (lowCut, lastLowCut))
+    {
+        for (auto& f : masterHp) f.set (dsp::Biquad::Type::highpass, sr, lowCut, 0.707);
+        lastLowCut = lowCut;
+    }
+    if (! juce::exactlyEqual (highCut, lastHighCut))
+    {
+        for (auto& f : masterLp) f.set (dsp::Biquad::Type::lowpass, sr, juce::jmin ((double) highCut, sr * 0.45), 0.707);
+        lastHighCut = highCut;
+    }
+    const bool useHp = lowCut > 20.5f, useLp = highCut < 19900.0f;
+    if (useHp || useLp)
+        for (int ch = 0; ch < juce::jmin (channels, 2); ++ch)
+        {
+            float* d = buffer.getWritePointer (ch);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                float v = d[i];
+                if (useHp) v = masterHp[(size_t) ch].process (v);
+                if (useLp) v = masterLp[(size_t) ch].process (v);
+                d[i] = v;
+            }
+        }
 
     if (needDry)
         for (int i = 0; i < numSamples; ++i)

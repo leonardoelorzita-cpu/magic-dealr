@@ -1,12 +1,444 @@
 {
   "comment": "Factory presets. params: any parameter id -> value (bools as 0/1, percents as 0..1). order: chain order by module id (0 rebotes, 1 breaker, 2 pitch, 3 saturation, 4 tape+noise, 5 enhancer, 6 sparkless, 7 delay, 8 reverb, 9 wider). The full library (about 60 presets) arrives in phase 6.",
   "presets": [
-    { "name": "Init", "category": "Basics", "order": "0,1,2,3,4,5,6,7,8,9", "params": {} },
-    { "name": "Warm Color", "category": "Vocals", "order": "0,1,2,3,4,5,6,7,8,9",
-      "params": { "sat_on": 1, "sat_amount": 0.35, "tap_on": 1, "tap_amount": 0.25, "enh_on": 1, "enh_amount": 0.4, "wid_on": 1, "wid_amount": 0.3 } },
-    { "name": "Big Space", "category": "Melodies", "order": "0,1,2,3,4,5,6,7,8,9",
-      "params": { "spk_on": 1, "spk_amount": 0.3, "dly_on": 1, "dly_amount": 0.35, "dly_mix": 0.5, "rev_on": 1, "rev_amount": 0.6, "rev_mix": 0.45, "wid_on": 1, "wid_amount": 0.5 } },
-    { "name": "Bouncing Cloud", "category": "Glitch", "order": "0,8,1,2,3,4,5,6,7,9",
-      "params": { "rbt_on": 1, "rbt_amount": 0.55, "rev_on": 1, "rev_amount": 0.5, "rev_mix": 0.4, "macro_chaos": 0.3 } }
+    {
+      "name": "Init",
+      "category": "Basics",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {}
+    },
+    {
+      "name": "Warm Color",
+      "category": "Vocals",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "sat_on": 1,
+        "sat_amount": 0.35,
+        "sat_mode": 0,
+        "sat_tone": 0.1,
+        "enh_on": 1,
+        "enh_amount": 0.5,
+        "enh_air": 0.5,
+        "enh_clarity": 0.5,
+        "tap_on": 1,
+        "tap_amount": 0.25,
+        "tap_noise": 0.05,
+        "tap_noisetype": 0
+      }
+    },
+    {
+      "name": "Big Space",
+      "category": "Melodies",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "dly_on": 1,
+        "dly_amount": 0.35,
+        "dly_mode": 0,
+        "dly_feedback": 0.45,
+        "rev_on": 1,
+        "rev_amount": 0.55,
+        "rev_mode": 2,
+        "rev_decay": 4.0,
+        "rev_size": 0.75,
+        "wid_on": 1,
+        "wid_amount": 0.5
+      }
+    },
+    {
+      "name": "Bouncing Cloud",
+      "category": "Glitch",
+      "order": "0,8,1,2,3,4,5,6,7,9",
+      "params": {
+        "rbt_on": 1,
+        "rbt_amount": 0.55,
+        "rev_on": 1,
+        "rev_amount": 0.5,
+        "rev_mix": 0.4,
+        "macro_chaos": 0.3
+      }
+    },
+    {
+      "name": "Vocal Throw",
+      "category": "Vocals",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "dly_on": 1,
+        "dly_amount": 0.45,
+        "dly_time": 11,
+        "dly_mode": 2,
+        "dly_feedback": 0.35,
+        "dly_duck": 0.7,
+        "rev_on": 1,
+        "rev_amount": 0.35,
+        "rev_mode": 1,
+        "rev_decay": 1.8,
+        "rev_duck": 0.5,
+        "enh_on": 1,
+        "enh_amount": 0.4
+      }
+    },
+    {
+      "name": "Dusty Tape",
+      "category": "Lo-fi",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "tap_on": 1,
+        "tap_amount": 0.7,
+        "tap_wow": 0.5,
+        "tap_flutter": 0.35,
+        "tap_noise": 0.3,
+        "tap_noisetype": 1,
+        "tap_speed": 0,
+        "sat_on": 1,
+        "sat_amount": 0.3,
+        "sat_mode": 1,
+        "sat_tone": -0.4
+      }
+    },
+    {
+      "name": "Crushed Memory",
+      "category": "Lo-fi",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "sat_on": 1,
+        "sat_amount": 0.5,
+        "sat_mode": 4,
+        "sat_bias": 0.5,
+        "tap_on": 1,
+        "tap_amount": 0.5,
+        "tap_noise": 0.25,
+        "dly_on": 1,
+        "dly_amount": 0.3,
+        "dly_mode": 3,
+        "dly_feedback": 0.5
+      }
+    },
+    {
+      "name": "Shimmer Grains",
+      "category": "Space",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "spk_on": 1,
+        "spk_amount": 0.6,
+        "spk_pitch": 12,
+        "spk_density": 28,
+        "spk_grain": 140,
+        "spk_spray": 0.5,
+        "spk_feedback": 0.35,
+        "rev_on": 1,
+        "rev_amount": 0.6,
+        "rev_mode": 3,
+        "rev_decay": 7.0
+      }
+    },
+    {
+      "name": "Granular Freeze Pad",
+      "category": "Space",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "spk_on": 1,
+        "spk_amount": 0.8,
+        "spk_pitch": 0,
+        "spk_density": 45,
+        "spk_grain": 260,
+        "spk_spray": 0.8,
+        "spk_position": 600,
+        "spk_reverse": 0.4,
+        "rev_on": 1,
+        "rev_amount": 0.5,
+        "rev_mode": 3,
+        "rev_decay": 10.0
+      }
+    },
+    {
+      "name": "Octave Monster",
+      "category": "Pitch",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "pit_on": 1,
+        "pit_amount": 0.6,
+        "pit_mode": 1,
+        "sat_on": 1,
+        "sat_amount": 0.45,
+        "sat_mode": 2,
+        "enh_on": 1,
+        "enh_amount": 0.4,
+        "enh_body": 0.7
+      }
+    },
+    {
+      "name": "Wide Double",
+      "category": "Vocals",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "pit_on": 1,
+        "pit_amount": 0.45,
+        "pit_mode": 2,
+        "pit_semis": 0,
+        "wid_on": 1,
+        "wid_amount": 0.6,
+        "wid_mode": 1,
+        "rev_on": 1,
+        "rev_amount": 0.25,
+        "rev_mode": 0
+      }
+    },
+    {
+      "name": "Chipmunk Choir",
+      "category": "Pitch",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "pit_on": 1,
+        "pit_amount": 0.7,
+        "pit_semis": 12,
+        "pit_formant": 0,
+        "wid_on": 1,
+        "wid_amount": 0.5,
+        "dly_on": 1,
+        "dly_amount": 0.25
+      }
+    },
+    {
+      "name": "Trance Gate",
+      "category": "Rhythm",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "brk_on": 1,
+        "brk_amount": 0.85,
+        "brk_vol": 4,
+        "brk_pan": 2,
+        "brk_length": 2,
+        "rev_on": 1,
+        "rev_amount": 0.35,
+        "rev_mode": 2,
+        "dly_on": 1,
+        "dly_amount": 0.25,
+        "dly_mode": 2
+      }
+    },
+    {
+      "name": "Pump It",
+      "category": "Rhythm",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "brk_on": 1,
+        "brk_amount": 0.8,
+        "brk_vol": 1,
+        "brk_length": 2,
+        "sat_on": 1,
+        "sat_amount": 0.25,
+        "enh_on": 1,
+        "enh_amount": 0.35
+      }
+    },
+    {
+      "name": "Half-time Drop",
+      "category": "Rhythm",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "brk_on": 1,
+        "brk_amount": 1.0,
+        "brk_vol": 0,
+        "brk_time": 1,
+        "brk_where": 1,
+        "brk_length": 3,
+        "tap_on": 1,
+        "tap_amount": 0.3
+      }
+    },
+    {
+      "name": "Tape Stop Ending",
+      "category": "Rhythm",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "brk_on": 1,
+        "brk_amount": 1.0,
+        "brk_vol": 0,
+        "brk_time": 3,
+        "brk_where": 1,
+        "brk_length": 4,
+        "rev_on": 1,
+        "rev_amount": 0.3
+      }
+    },
+    {
+      "name": "Stutter Storm",
+      "category": "Glitch",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "rbt_on": 1,
+        "rbt_amount": 0.7,
+        "rbt_grid": 2,
+        "rbt_size": 1,
+        "rbt_variety": 0.9,
+        "rbt_ev_bounce": 0,
+        "brk_on": 1,
+        "brk_amount": 0.5,
+        "brk_pan": 5,
+        "brk_vol": 0,
+        "dly_on": 1,
+        "dly_amount": 0.25,
+        "dly_mode": 3
+      }
+    },
+    {
+      "name": "Ball Drop",
+      "category": "Glitch",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "rbt_on": 1,
+        "rbt_amount": 0.5,
+        "rbt_grid": 0,
+        "rbt_size": 2,
+        "rbt_bounce": 0.75,
+        "rbt_fall": 0.6,
+        "rbt_variety": 0.15,
+        "rev_on": 1,
+        "rev_amount": 0.3,
+        "rev_mode": 0
+      }
+    },
+    {
+      "name": "Locked Groove",
+      "category": "Glitch",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "rbt_on": 1,
+        "rbt_amount": 0.6,
+        "rbt_lock": 1,
+        "rbt_seed": 42,
+        "rbt_grid": 1,
+        "rbt_variety": 0.6,
+        "sat_on": 1,
+        "sat_amount": 0.25,
+        "sat_mode": 1
+      }
+    },
+    {
+      "name": "Infinite Hall",
+      "category": "Space",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "rev_on": 1,
+        "rev_amount": 0.8,
+        "rev_mix": 0.6,
+        "rev_mode": 2,
+        "rev_decay": 16.0,
+        "rev_size": 1.0,
+        "rev_mod": 0.5,
+        "wid_on": 1,
+        "wid_amount": 0.4
+      }
+    },
+    {
+      "name": "Plate Vocal",
+      "category": "Vocals",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "rev_on": 1,
+        "rev_amount": 0.45,
+        "rev_mode": 1,
+        "rev_decay": 2.2,
+        "rev_predelay": 40,
+        "rev_duck": 0.3,
+        "enh_on": 1,
+        "enh_amount": 0.5,
+        "enh_presence": 0.6,
+        "sat_on": 1,
+        "sat_amount": 0.2
+      }
+    },
+    {
+      "name": "Ping-Pong Keys",
+      "category": "Melodies",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "dly_on": 1,
+        "dly_amount": 0.5,
+        "dly_mode": 2,
+        "dly_time": 8,
+        "dly_feedback": 0.55,
+        "dly_mod": 0.4,
+        "wid_on": 1,
+        "wid_amount": 0.4,
+        "rev_on": 1,
+        "rev_amount": 0.3
+      }
+    },
+    {
+      "name": "Air & Weight",
+      "category": "Mix",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "enh_on": 1,
+        "enh_amount": 0.7,
+        "enh_body": 0.6,
+        "enh_air": 0.7,
+        "enh_clarity": 0.6,
+        "wid_on": 1,
+        "wid_amount": 0.35,
+        "wid_mode": 0
+      }
+    },
+    {
+      "name": "Haas Wide",
+      "category": "Mix",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "wid_on": 1,
+        "wid_amount": 0.7,
+        "wid_mode": 2,
+        "wid_haas": 12
+      }
+    },
+    {
+      "name": "Lo-fi Dream",
+      "category": "Lo-fi",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "tap_on": 1,
+        "tap_amount": 0.6,
+        "tap_noise": 0.2,
+        "tap_noisetype": 1,
+        "sat_on": 1,
+        "sat_amount": 0.25,
+        "sat_tone": -0.5,
+        "spk_on": 1,
+        "spk_amount": 0.35,
+        "spk_pitch": 0,
+        "rev_on": 1,
+        "rev_amount": 0.45,
+        "rev_mode": 3,
+        "master_highcut": 9000
+      }
+    },
+    {
+      "name": "Everything",
+      "category": "Chaos",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "rbt_on": 1,
+        "brk_on": 1,
+        "pit_on": 1,
+        "sat_on": 1,
+        "tap_on": 1,
+        "enh_on": 1,
+        "spk_on": 1,
+        "dly_on": 1,
+        "rev_on": 1,
+        "wid_on": 1,
+        "rbt_amount": 0.4,
+        "brk_amount": 0.4,
+        "pit_amount": 0.3,
+        "sat_amount": 0.3,
+        "tap_amount": 0.3,
+        "enh_amount": 0.4,
+        "spk_amount": 0.4,
+        "dly_amount": 0.3,
+        "rev_amount": 0.4,
+        "wid_amount": 0.4,
+        "macro_chaos": 0.2
+      }
+    }
   ]
 }

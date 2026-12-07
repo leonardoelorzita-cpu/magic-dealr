@@ -259,6 +259,181 @@ static void testProcessor()
     expect (proc.isModuleOn (ModuleId::wider), "B keeps its own settings");
 }
 
+//==============================================================================
+namespace
+{
+    /** Stereo test material: two tones, plucks and a little noise. */
+    void fillMaterial (juce::AudioBuffer<float>& b, int offset)
+    {
+        juce::Random r (1234 + offset);
+        for (int s = 0; s < b.getNumSamples(); ++s)
+        {
+            const double t = (double) (offset + s) / 48000.0;
+            const float pluck = (float) std::exp (-std::fmod (t, 0.5) * 9.0);
+            b.setSample (0, s, 0.3f * pluck * (float) std::sin (juce::MathConstants<double>::twoPi * 220.0 * t) + 0.02f * (r.nextFloat() - 0.5f));
+            b.setSample (1, s, 0.3f * pluck * (float) std::sin (juce::MathConstants<double>::twoPi * 330.0 * t) + 0.02f * (r.nextFloat() - 0.5f));
+        }
+    }
+
+    void soloModule (MagicDealrAudioProcessor& p, ModuleId id, float amount)
+    {
+        for (auto& m : moduleTable()) p.setModuleOn (m.id, m.id == id);
+        p.setParameterValue (params::amountId (id), amount);
+        p.setParameterValue (params::mixId (id), 1.0f);
+    }
+
+    struct RunResult { bool finite = true; float peak = 0.0f, diff = 0.0f; std::vector<float> left; };
+
+    RunResult run (MagicDealrAudioProcessor& p, int blocks, bool silenceAfterFirst = false, bool impulse = false)
+    {
+        RunResult res;
+        juce::MidiBuffer midi;
+        const int blk = 512;
+        juce::AudioBuffer<float> b (2, blk), in (2, blk);
+        for (int k = 0; k < blocks; ++k)
+        {
+            in.clear();
+            if (impulse) { if (k == 0) { in.setSample (0, 0, 1.0f); in.setSample (1, 0, 1.0f); } }
+            else if (! (silenceAfterFirst && k > 0)) fillMaterial (in, k * blk);
+            b.makeCopyOf (in);
+            p.processBlock (b, midi);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int s = 0; s < blk; ++s)
+                {
+                    const float v = b.getSample (ch, s);
+                    if (! std::isfinite (v)) res.finite = false;
+                    res.peak = juce::jmax (res.peak, std::abs (v));
+                    res.diff += std::abs (v - in.getSample (ch, s));
+                }
+            for (int s = 0; s < blk; ++s) res.left.push_back (b.getSample (0, s));
+        }
+        res.diff /= (float) (blocks * blk * 2);
+        return res;
+    }
+}
+
+static void testEffects()
+{
+    section ("effects");
+    for (auto& m : moduleTable())
+    {
+        MagicDealrAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        soloModule (p, m.id, 0.8f);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        auto r = run (p, 200);   // ~2.1 s
+        const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        const juce::String name (m.name);
+        expect (r.finite, name + ": output is finite");
+        expect (r.peak < 4.0f, name + ": stays under +12 dB (peak " + juce::String (r.peak, 3) + ")");
+        expect (r.diff > 1.0e-3f, name + ": really changes the sound (mean diff " + juce::String (r.diff, 5) + ")");
+        std::cout << "    " << m.name << ": diff " << r.diff << ", peak " << r.peak << ", " << juce::String (ms / 2133.0 * 100.0, 1)
+                  << "% of real time, latency " << p.getLatencySamples() << std::endl;
+    }
+
+    {   // Pitch reports its latency; turning it off removes it.
+        MagicDealrAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        soloModule (p, ModuleId::pitch, 1.0f);
+        run (p, 4);
+        expect (p.getLatencySamples() > 1000, "pitch reports its latency (" + juce::String (p.getLatencySamples()) + ")");
+        p.setModuleOn (ModuleId::pitch, false);
+        run (p, 20);
+        expect (p.getLatencySamples() == 0, "latency goes back to 0 when pitch is off");
+    }
+
+    {   // Pitch really transposes: a steady 220 Hz sine comes out near 440 Hz (+12 semitones).
+        MagicDealrAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        soloModule (p, ModuleId::pitch, 1.0f);
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> b (2, 512);
+        std::vector<float> out;
+        for (int k = 0; k < 120; ++k)
+        {
+            for (int s = 0; s < 512; ++s)
+                for (int ch = 0; ch < 2; ++ch)
+                    b.setSample (ch, s, 0.4f * (float) std::sin (juce::MathConstants<double>::twoPi * 220.0 * (k * 512 + s) / 48000.0));
+            p.processBlock (b, midi);
+            for (int s = 0; s < 512; ++s) out.push_back (b.getSample (0, s));
+        }
+        int crossings = 0;
+        for (size_t s = 36000; s < 60000; ++s) crossings += (out[s - 1] < 0.0f) != (out[s] < 0.0f) ? 1 : 0;
+        const double hz = crossings / 2.0 / (24000.0 / 48000.0);
+        expect (hz > 420.0 && hz < 460.0, "pitch +12 gives ~440 Hz (" + juce::String (hz, 1) + " Hz)");
+    }
+
+    {   // Reverb keeps ringing after the input stops.
+        MagicDealrAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        soloModule (p, ModuleId::reverb, 1.0f);
+        auto r = run (p, 140, true);
+        float tail = 0.0f;
+        for (size_t s = 48000; s < 52000; ++s) tail = juce::jmax (tail, std::abs (r.left[s]));
+        expect (tail > 1.0e-4f, "reverb tail after 1 s (" + juce::String (tail, 6) + ")");
+    }
+
+    {   // Delay: an impulse comes back after 1/8 dotted at 120 bpm (375 ms).
+        MagicDealrAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        soloModule (p, ModuleId::delay, 1.0f);
+        auto r = run (p, 60, false, true);
+        float echo = 0.0f, before = 0.0f;
+        for (size_t s = 17000; s < 18500; ++s) echo = juce::jmax (echo, std::abs (r.left[s]));
+        for (size_t s = 2000; s < 16000; ++s) before = juce::jmax (before, std::abs (r.left[s]));
+        expect (echo > 0.05f && before < 0.01f, "delay echo at 375 ms (" + juce::String (echo, 4) + ", before " + juce::String (before, 4) + ")");
+    }
+
+    {   // Rebotes with the seed lock: two runs give the same bounces.
+        std::vector<float> outs[2];
+        for (int k = 0; k < 2; ++k)
+        {
+            MagicDealrAudioProcessor p;
+            p.setPlayConfigDetails (2, 2, 48000.0, 512);
+            p.prepareToPlay (48000.0, 512);
+            soloModule (p, ModuleId::rebotes, 0.9f);
+            p.setParameterValue ("rbt_lock", 1.0f);
+            outs[k] = run (p, 150).left;
+        }
+        float maxDiff = 0.0f;
+        for (size_t s = 0; s < outs[0].size(); ++s) maxDiff = juce::jmax (maxDiff, std::abs (outs[0][s] - outs[1][s]));
+        expect (maxDiff < 1.0e-6f, "seed lock repeats the same bounces (diff " + juce::String (maxDiff, 7) + ")");
+    }
+
+    {   // Every factory preset makes finite, bounded sound.
+        MagicDealrAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        p.getPresets().refresh();
+        const int n = (int) p.getPresets().getEntries().size();
+        expect (n >= 20, "at least 20 factory presets (" + juce::String (n) + ")");
+        for (int i = 0; i < n; ++i)
+        {
+            p.loadPreset (i);
+            auto r = run (p, 60);
+            expect (r.finite && r.peak < 4.0f, "preset " + p.getPresets().getCurrentName() + " is finite and bounded (peak " + juce::String (r.peak, 3) + ")");
+        }
+    }
+
+    {   // Everything on at once stays finite and under control.
+        MagicDealrAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        for (auto& m : moduleTable()) { p.setModuleOn (m.id, true); p.setParameterValue (params::amountId (m.id), 0.7f); }
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        auto r = run (p, 200);
+        const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        expect (r.finite && r.peak < 4.0f, "full chain finite and bounded (peak " + juce::String (r.peak, 3) + ")");
+        std::cout << "    full chain: " << juce::String (ms / 2133.0 * 100.0, 1) << "% of real time, latency "
+                  << p.getLatencySamples() << std::endl;
+    }
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -267,6 +442,7 @@ int main()
     testChain();
     testLimiterAndBands();
     testProcessor();
+    testEffects();
     std::cout << checks - failures << " / " << checks << " checks passed" << std::endl;
     return failures == 0 ? 0 : 1;
 }

@@ -6,8 +6,8 @@
 namespace md::ui
 {
 
-/** Right side of the centre band: the selected effect's name, what it does, its on switch and knobs,
-    and the "more" drawer (its full controls arrive with the effect's DSP in its build phase). */
+/** Right side of the centre band: the selected effect's name, what it does, its on switch, and its
+    controls on two pages: the main page (amount, mix and the essentials) and "more" (fine tuning). */
 class ModulePanel : public juce::Component
 {
 public:
@@ -15,16 +15,30 @@ public:
 
     void setModule (ModuleId id, juce::Component* readoutParent);
     ModuleId getModule() const noexcept { return current; }
+    void setMorePage (bool more) { showPage (more); }
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
+    struct Control
+    {
+        std::unique_ptr<juce::Component> component;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> comboAttachment;
+        enum class Kind { knob, combo, toggle } kind = Kind::knob;
+        bool advanced = false;
+    };
+
+    void addKnob (const juce::String& id, const juce::String& label, const juce::String& tooltip, bool advanced, juce::Component* readoutParent);
+    void showPage (bool more);
+    int countControls (bool advanced) const;
+
     MagicDealrAudioProcessor& processor;
     ModuleId current = ModuleId::rebotes;
-    std::unique_ptr<Knob> amountKnob, mixKnob;
+    std::vector<Control> controls;
+    bool showingMore = false;
     PillButton onButton { "on", "switch this effect on or off" };
-    PillButton moreButton { "more", {} };
+    PillButton moreButton { "more", "fine tuning of this effect" };
 };
 
 /** Input and output level bars (peak, with a falling hold) and the limiter's activity. */

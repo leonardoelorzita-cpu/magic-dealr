@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.22)
+cmake_minimum_required(VERSION 3.25)
 
 project(MagicDealr VERSION 0.1.0 LANGUAGES C CXX)
 
@@ -36,6 +36,18 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# Signalsmith Stretch (MIT): spectral pitch shifting for the Pitch module.
+# SYSTEM keeps its headers out of our warning flags.
+# ---------------------------------------------------------------------------
+include(FetchContent)
+FetchContent_Declare(signalsmith-stretch
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+    GIT_TAG        1.4.0
+    GIT_SHALLOW    TRUE
+    SYSTEM)
+FetchContent_MakeAvailable(signalsmith-stretch)
+
+# ---------------------------------------------------------------------------
 # Embedded data: presets, macro map and fonts.
 # ---------------------------------------------------------------------------
 juce_add_binary_data(MagicDealrData
@@ -53,7 +65,10 @@ juce_add_binary_data(MagicDealrData
 # ---------------------------------------------------------------------------
 set(MAGIC_DEALR_DSP_SOURCES
     Source/dsp/Modules.cpp
-    Source/dsp/FxChain.cpp)
+    Source/dsp/FxChain.cpp
+    Source/dsp/ColorEffects.cpp
+    Source/dsp/SpaceEffects.cpp
+    Source/dsp/MovementEffects.cpp)
 
 set(MAGIC_DEALR_PLUGIN_SOURCES
     Source/PluginProcessor.cpp
@@ -96,6 +111,7 @@ target_compile_definitions(MagicDealr PUBLIC
 target_link_libraries(MagicDealr
     PRIVATE
         MagicDealrData
+        signalsmith-stretch
         juce::juce_audio_utils
         juce::juce_audio_processors
         juce::juce_dsp
@@ -116,7 +132,7 @@ if(MAGIC_DEALR_BUILD_TESTS)
     target_compile_definitions(MagicDealrTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
     target_compile_definitions(MagicDealrTests PRIVATE JucePlugin_Name="Magic Dealr" JucePlugin_VersionString="0.1.0")
     target_link_libraries(MagicDealrTests
-        PRIVATE MagicDealrData juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
+        PRIVATE MagicDealrData signalsmith-stretch juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
     add_test(NAME Dsp COMMAND MagicDealrTests)
 endif()
@@ -133,6 +149,6 @@ if(MAGIC_DEALR_BUILD_TOOLS)
         JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 MAGIC_DEALR_SNAPSHOT_TOOL=1
         JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="Magic Dealr" JucePlugin_VersionString="0.1.0")
     target_link_libraries(MagicDealrSnapshot
-        PRIVATE MagicDealrData juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
+        PRIVATE MagicDealrData signalsmith-stretch juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
         PUBLIC juce::juce_recommended_config_flags)
 endif()

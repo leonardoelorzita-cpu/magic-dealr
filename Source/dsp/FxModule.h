@@ -1,6 +1,7 @@
 #pragma once
 
-#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "Analysis.h"
 
 namespace md
 {
@@ -24,19 +25,28 @@ public:
     virtual void prepare (double sampleRate, int maxBlockSize) { juce::ignoreUnused (sampleRate, maxBlockSize); }
     virtual void reset() {}
 
+    /** Caches the module's own parameters (message thread, once). */
+    virtual void bind (juce::AudioProcessorValueTreeState& state) { juce::ignoreUnused (state); }
+    /** Where the module can publish what the Matter Chamber should show. */
+    void setAnalysis (AnalysisData* a) noexcept { analysis = a; }
+
     /** `amount` is the card knob (0..1) with the macros already applied. */
     virtual void process (juce::AudioBuffer<float>& buffer, int numSamples, const BlockContext& context, float amount)
     {
         juce::ignoreUnused (buffer, numSamples, context, amount);
     }
 
-    /** Latency added by this module (reported to the host). Pitch uses it from phase 4. */
+    /** Latency added by this module (reported to the host). (Pitch, oversampled Saturation, Tape). */
     virtual int getLatencySamples() const { return 0; }
     /** How long the module keeps sounding after the input stops (delay and reverb tails). */
     virtual double getTailSeconds() const { return 0.0; }
+
+protected:
+    static std::atomic<float>* param (juce::AudioProcessorValueTreeState& s, const char* id) { return s.getRawParameterValue (id); }
+    AnalysisData* analysis = nullptr;
 };
 
-/** Placeholder used until a module's DSP arrives in its build phase: passes the audio through unchanged. */
+/** Pass-through module (used by the tests). */
 class PassThroughModule final : public FxModule {};
 
 } // namespace md

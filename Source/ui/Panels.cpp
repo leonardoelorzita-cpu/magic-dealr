@@ -17,73 +17,157 @@ ModulePanel::ModulePanel (MagicDealrAudioProcessor& p) : processor (p)
 {
     addAndMakeVisible (onButton);
     addAndMakeVisible (moreButton);
-    moreButton.setEnabled (false);
+    moreButton.onClick = [this] { showPage (! showingMore); };
+}
+
+void ModulePanel::addKnob (const juce::String& id, const juce::String& label, const juce::String& tooltip,
+                           bool advanced, juce::Component* readoutParent)
+{
+    auto knob = std::make_unique<Knob> (processor.getState(), id, label);
+    knob->getSlider().setTooltip (tooltip);
+    if (readoutParent != nullptr) knob->enableValueReadout (readoutParent);
+    Control c;
+    c.component = std::move (knob);
+    c.kind = Control::Kind::knob;
+    c.advanced = advanced;
+    addChildComponent (*c.component);
+    controls.push_back (std::move (c));
 }
 
 void ModulePanel::setModule (ModuleId id, juce::Component* readoutParent)
 {
     current = id;
     auto& state = processor.getState();
-    amountKnob = std::make_unique<Knob> (state, params::amountId (id), "amount");
-    mixKnob = std::make_unique<Knob> (state, params::mixId (id), "mix");
-    for (auto* k : { amountKnob.get(), mixKnob.get() })
+    controls.clear();
+
+    addKnob (params::amountId (id), "amount", "how much of the effect (the macros add to it: accent ring)", false, readoutParent);
+    addKnob (params::mixId (id), "mix", "dry / wet of this effect alone", false, readoutParent);
+
+    for (const auto& spec : params::controlsFor (id))
     {
-        addAndMakeVisible (*k);
-        if (readoutParent != nullptr) k->enableValueReadout (readoutParent);
+        auto* parameter = state.getParameter (spec.id);
+        if (parameter == nullptr) continue;
+
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (parameter))
+        {
+            auto combo = std::make_unique<LabeledCombo> (spec.label);
+            combo->combo().addItemList (choice->choices, 1);
+            combo->combo().setTooltip (spec.tooltip);
+            Control c;
+            c.comboAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (state, spec.id, combo->combo());
+            c.component = std::move (combo);
+            c.kind = Control::Kind::combo;
+            c.advanced = spec.advanced;
+            addChildComponent (*c.component);
+            controls.push_back (std::move (c));
+        }
+        else if (dynamic_cast<juce::AudioParameterBool*> (parameter) != nullptr)
+        {
+            auto pill = std::make_unique<PillButton> (spec.label, spec.tooltip);
+            pill->attach (state, spec.id);
+            Control c;
+            c.component = std::move (pill);
+            c.kind = Control::Kind::toggle;
+            c.advanced = spec.advanced;
+            addChildComponent (*c.component);
+            controls.push_back (std::move (c));
+        }
+        else
+        {
+            addKnob (spec.id, spec.label, spec.tooltip, spec.advanced, readoutParent);
+        }
     }
-    amountKnob->getSlider().setTooltip ("how much of the effect (the macros add to it: accent ring)");
-    mixKnob->getSlider().setTooltip ("dry / wet of this effect alone");
+
     onButton.attach (state, params::onId (id));
-    moreButton.setTooltip ("all of " + juce::String (info (id).name) + "'s controls arrive in build phase " + juce::String (info (id).phase));
+    moreButton.setVisible (countControls (true) > 0);
+    showPage (false);
+}
+
+int ModulePanel::countControls (bool advanced) const
+{
+    int n = 0;
+    for (auto& c : controls) n += c.advanced == advanced ? 1 : 0;
+    return n;
+}
+
+void ModulePanel::showPage (bool more)
+{
+    showingMore = more;
+    moreButton.setToggleState (more, juce::dontSendNotification);
+    moreButton.setButtonText (more ? "back" : "more");
+    for (auto& c : controls) c.component->setVisible (c.advanced == more);
     resized();
     repaint();
 }
 
 void ModulePanel::resized()
 {
-    auto r = getLocalBounds().reduced (22, 16);
-    auto header = r.removeFromTop (92);
-    onButton.setBounds (header.removeFromRight (78).removeFromTop (44));
+    auto r = getLocalBounds().reduced (20, 14);
+    auto header = r.removeFromTop (84);
+    onButton.setBounds (header.removeFromRight (74).removeFromTop (40));
 
-    auto bottom = r.removeFromBottom (44);
-    moreButton.setBounds (bottom.removeFromRight (96));
+    auto bottom = r.removeFromBottom (32);
+    moreButton.setBounds (bottom.removeFromRight (90));
 
-    auto knobs = r.withSizeKeepingCentre (2 * 104, 112);
-    if (amountKnob != nullptr) amountKnob->setBounds (knobs.removeFromLeft (104));
-    if (mixKnob != nullptr) mixKnob->setBounds (knobs.removeFromLeft (104));
+    // Grid of up to 5 x 2 cells for the visible page.
+    r.removeFromTop (4);
+    const int columns = 5;
+    const int visible = countControls (showingMore);
+    const int rows = juce::jmax (1, (visible + columns - 1) / columns);
+    const int cellW = r.getWidth() / columns;
+    const int rowH = juce::jmin (84, r.getHeight() / rows);
+    auto grid = r.withHeight (rowH * rows).withY (r.getY() + (r.getHeight() - rowH * rows) / 2);
+
+    int index = 0;
+    for (auto& c : controls)
+    {
+        if (c.advanced != showingMore) continue;
+        const int row = index / columns, col = index % columns;
+        const int inRow = juce::jmin (columns, visible - row * columns);
+        const int rowX = grid.getX() + (grid.getWidth() - inRow * cellW) / 2;   // centre short rows
+        auto cell = juce::Rectangle<int> (rowX + col * cellW, grid.getY() + row * rowH, cellW, rowH);
+        switch (c.kind)
+        {
+            case Control::Kind::knob:   c.component->setBounds (cell.reduced (2, 0)); break;
+            case Control::Kind::combo:  c.component->setBounds (cell.reduced (3, 0).withHeight (17 + 36).withTrimmedTop (0)); break;
+            case Control::Kind::toggle: c.component->setBounds (cell.withSizeKeepingCentre (cellW - 10, 30)); break;
+        }
+        ++index;
+    }
 }
 
 void ModulePanel::paint (juce::Graphics& g)
 {
     const auto& mod = info (current);
-    auto r = getLocalBounds().toFloat().reduced (22.0f, 16.0f);
-    auto header = r.removeFromTop (92.0f).withTrimmedRight (90.0f);
+    auto r = getLocalBounds().toFloat().reduced (20.0f, 14.0f);
+    auto header = r.removeFromTop (84.0f).withTrimmedRight (86.0f);
 
     g.setColour (colours::text);
     g.setFont (panelFont (*this, 26.0f));
-    g.drawText (mod.name, header.removeFromTop (36.0f), juce::Justification::centredLeft, true);
+    g.drawText (mod.name, header.removeFromTop (34.0f), juce::Justification::centredLeft, true);
 
     // Group tag
     {
         const auto tag = juce::String (groupName (mod.group)).toUpperCase();
         const auto f = panelFont (*this, 10.5f, CustomLookAndFeel::Weight::Medium);
-        auto pill = header.removeFromTop (22.0f).withWidth (juce::GlyphArrangement::getStringWidth (f, tag) + 1.6f * (float) tag.length() + 20.0f);
+        auto pill = header.removeFromTop (20.0f).withWidth (juce::GlyphArrangement::getStringWidth (f, tag) + 1.6f * (float) tag.length() + 20.0f);
         g.setColour (colours::accent.withAlpha (0.14f));
         g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
         g.setColour (colours::accent);
         CustomLookAndFeel::drawSpacedText (g, tag, pill.reduced (10.0f, 0.0f), f, 1.6f, juce::Justification::centredLeft);
     }
 
-    header.removeFromTop (8.0f);
+    header.removeFromTop (6.0f);
     g.setColour (colours::textDim);
-    g.setFont (panelFont (*this, 13.0f));
+    g.setFont (panelFont (*this, 12.5f));
     g.drawFittedText (mod.description, header.toNearestInt(), juce::Justification::topLeft, 2, 0.9f);
 
-    // Bottom note: where the full controls come from.
-    auto bottom = r.removeFromBottom (44.0f).withTrimmedRight (104.0f);
+    // Which page is showing.
+    auto bottom = r.removeFromBottom (32.0f).withTrimmedRight (100.0f);
     g.setColour (colours::textFaint);
     g.setFont (panelFont (*this, 11.5f));
-    g.drawText ("sound engine arrives in phase " + juce::String (mod.phase),
+    const int extra = countControls (true);
+    g.drawText (showingMore ? "fine tuning" : (extra > 0 ? juce::String (extra) + " more controls in more" : juce::String()),
                 bottom, juce::Justification::centredLeft, true);
 }
 

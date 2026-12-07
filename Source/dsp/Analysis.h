@@ -15,6 +15,13 @@ struct AnalysisData
     std::atomic<float> limiterReduction { 0.0f };   // linear gain the limiter applied (1 = none)
     std::atomic<double> bpm { 120.0 }, ppq { 0.0 };
     std::atomic<bool> playing { false };
+
+    // Published by the effects for the Matter Chamber
+    std::atomic<int> rebotesHits { 0 };          // increments on every bounce hit
+    std::atomic<float> rebotesLastGain { 0.0f };
+    std::atomic<float> breakerGain { 1.0f }, breakerPan { 0.0f }, breakerFlow { 1.0f };
+    std::atomic<int> activeGrains { 0 };
+    std::atomic<float> delayEcho { 0.0f }, reverbLevel { 0.0f };
 };
 
 /** Splits the (mono-summed) output into lows (< ~200 Hz), mids and highs (> ~3.5 kHz)

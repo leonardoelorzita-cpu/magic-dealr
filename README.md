@@ -3,24 +3,26 @@
 **Multiefectos creativo** que transforma cualquier sonido: voces, melodías, instrumentos, samples y más. Añade color, textura, ambiente o movimiento, desde un toque sutil hasta convertir el sonido en algo nuevo.
 Plugin **VST3 Effect** (+ app **Standalone** para pruebas) hecho en **C++ / JUCE / CMake**, pensado para **FL Studio**.
 
-> Estado: **fase 1 de 6**. La base está completa (cadena, interfaz, presets, macros, Cámara de Materia); los efectos llegan en las fases 2 a 5 y por ahora pasan el audio sin cambios.
+> Estado: los **10 efectos procesan audio de verdad** (motor completo). Faltan pulido y más presets.
 
 ---
 
 ## Los 10 efectos
 
-| Grupo | Efecto | Qué hace | Fase |
-|---|---|---|---|
-| Movement | **Rebotes** | Atrapa trozos del sonido y los hace rebotar a tiempo: tartamudeos, bucles, ráfagas y caídas, con un azar que nunca suena igual (candado de semilla para fijarlo) | 5 |
-| Movement | **Breaker** | Carriles rítmicos de tiempo, volumen y paneo sincronizados al tempo | 5 |
-| Movement | **Pitch** | Transposición en tiempo real, octavador y glide | 4 |
-| Color | **Saturation** | Armónicos y calidez: tube, tape, diode, fold, bit | 2 |
-| Color | **Tape+Noise** | Wow, flutter, suavidad de cinta y ruido que sigue a la señal | 2 |
-| Color | **Enhancer** | Cuerpo, claridad, presencia y aire | 2 |
-| Space | **Sparkless** | Motor granular real: texturas, nubes y ambientes nuevos | 3 |
-| Space | **Delay** | Ecos sincronizados con modos de carácter | 3 |
-| Space | **Reverb** | Reverb FDN de 8 líneas: room, plate, hall, cloud | 3 |
-| Output | **Wider** | Amplitud compatible con mono, graves anclados al centro | 2 |
+| Grupo | Efecto | Cómo está hecho |
+|---|---|---|
+| Movement | **Rebotes** | Graba sin parar (12 s). En cada paso de la rejilla tira los dados (amount = probabilidad) y atrapa el trozo que acaba de sonar: **bounce** (repeticiones que se aceleran y caen en volumen, tono y brillo), **stutter**, **loop**, **burst** (ráfaga de golpes mínimos con octavas y quintas) o **drop** (tape stop o reversa). Ventanas de 2 ms, ducking del original, historial para no repetir combinaciones y **candado de semilla**: con lock, los mismos rebotes en la misma posición musical en cada reproducción y exportación |
+| Movement | **Breaker** | Tres carriles a tempo (1 tiempo a 4 compases): volumen (pump, corcheas, offbeat, trance gate, tresillos, stutter final, chop), paneo (negras, corcheas, círculo, barrido, ping aleatorio) y tiempo (half-time, reversa, tape stop, repeat) con swing y suavizado |
+| Movement | **Pitch** | Transposición espectral de alta calidad (**Signalsmith Stretch**, MIT) con preservación de formantes, timbre, cents, glide y modos shift / octaver / double. Su latencia se reporta a FL Studio |
+| Color | **Saturation** | **Oversampling 4x** (IIR polifásico), cinco curvas (tube, tape, diode, fold, bit), bias para armónicos pares, tono, low cut previo y auto gain por RMS |
+| Color | **Tape+Noise** | Línea con interpolación cúbica para wow (con deriva analógica) y flutter, saturación de cinta, head bump y roll-off según la velocidad (7.5/15/30 ips), hiss, crujido de vinilo y hum que se apartan cuando suena la señal, y tape stop |
+| Color | **Enhancer** | Cuerpo (shelf + armónicos de graves), claridad (corte dinámico del barro 250–500 Hz), presencia dinámica y aire (excitador armónico + shelf) |
+| Space | **Sparkless** | Motor granular real: buffer de 4 s con feedback y freeze, hasta **64 granos** con ventana Hann, posición, spray, pitch, octavas/quintas aleatorias, reversa, paneo y rejilla a tempo opcional |
+| Space | **Delay** | Líneas estéreo con interpolación cúbica y glide, a tempo o en ms; modos clean, tape (saturación + wow), ping-pong y lo-fi (crush + banda); filtros en el feedback, modulación, ducking, ancho y freeze |
+| Space | **Reverb** | **FDN de 8 líneas** con matriz Householder, decaimiento RT60 exacto por línea, damping, 4 difusores por lado, líneas moduladas, pre-delay, low cut, ducking, ancho y freeze. Modos room, plate, hall y cloud |
+| Output | **Wider** | Crossover Linkwitz-Riley con graves en mono, mid/side, micro-shift o Haas, siempre sumado al lado S para que la suma mono no cambie |
+
+Además: **low cut / high cut master**, latencia dinámica (solo cuentan los efectos encendidos), limitador de seguridad y 26 presets de fábrica.
 
 ## Cómo se usa
 
@@ -33,7 +35,7 @@ Plugin **VST3 Effect** (+ app **Standalone** para pruebas) hecho en **C++ / JUCE
 
 ### La Cámara de Materia
 
-Un solo visualizador: una masa de materia sonora dentro de un recipiente oscuro. Los **graves** le dan viscosidad y peso, los **medios** tensión superficial (pliegues y crestas) y los **agudos** volatilidad (chispas que se subliman hacia arriba). En cada fase, los grupos alteran sus leyes físicas: Movement (gravedad, tiempo y masa), Color (temperatura y textura), Space (evaporación y atmósfera) y Wider (polaridad). Ver `Source/ui/MatterVisualizer.h`.
+Un solo visualizador: una masa de materia sonora dentro de un recipiente oscuro. Los **graves** le dan viscosidad y peso, los **medios** tensión superficial (pliegues y crestas) y los **agudos** volatilidad (chispas que se subliman hacia arriba). Cada efecto encendido altera una ley física según cuánto trabaja: Pitch cambia la densidad (flota o se hunde), Breaker dobla el tiempo y aplasta o empuja la masa, Rebotes lanza gotas que caen y rebotan en el suelo, Saturation la calienta (hierve, crestas afiladas en fold, escalones de cristal en bit), Tape la mece y llena la cámara de polvo, Enhancer separa núcleo, contorno y halo, Sparkless hace orbitar granos de luz, Delay suelta siluetas fantasma, Reverb la evapora en niebla (y la cristaliza con freeze) y Wider la estira entre dos polos. Ver `Source/ui/MatterVisualizer.h`.
 
 ---
 
@@ -73,7 +75,9 @@ Las pruebas cubren el orden de la cadena, los fundidos de encendido, la mezcla p
 ```
 Source/
   dsp/         Modules (tabla de efectos y orden), FxModule (interfaz de cada efecto),
-               FxChain (cadena reordenable, fundidos y mezcla), Analysis (bandas, limitador)
+               FxChain (cadena reordenable, fundidos, mezcla y compensación de latencia),
+               Effects.h + ColorEffects / SpaceEffects / MovementEffects (los 10 motores),
+               DspUtil (filtros, líneas de retardo, ruido), Analysis (bandas, limitador)
   ui/          CustomLookAndFeel y Widgets (estética w Dealr), ChainStrip (tarjetas),
                MatterVisualizer (Cámara de Materia), Panels (efecto seleccionado, medidores)
   PluginProcessor / PluginEditor / Parameters / PresetManager
@@ -83,7 +87,7 @@ tests/         DspTests.cpp
 tools/         Snapshot.cpp
 ```
 
-Para agregar un efecto en su fase: implementa `md::FxModule` (todo se reserva en `prepare`, nada en `process`), regístralo con `FxChain::setModule` y añade sus parámetros con el prefijo de su tarjeta (`sat_`, `rbt_`...).
+Para agregar un efecto: implementa `md::FxModule` (todo se reserva en `prepare`, nada en `process`), regístralo con `FxChain::setModule` y añade sus parámetros con el prefijo de su tarjeta (`sat_`, `rbt_`...).
 
 ## Identificadores del plugin
 
@@ -101,3 +105,4 @@ Para agregar un efecto en su fase: implementa `md::FxModule` (todo se reserva en
 
 - **JUCE 8**: AGPLv3 o licencia comercial. Si vas a distribuir o vender Magic Dealr, revisa los términos en [juce.com](https://juce.com/get-juce/).
 - **Poppins**: SIL Open Font License 1.1 (`Resources/fonts/OFL-Poppins.txt`).
+- **Signalsmith Stretch** y **Signalsmith Linear**: MIT (se descargan al compilar).

@@ -90,7 +90,12 @@ void MatterVisualizer::advance (double seconds, int steps)
 
 void MatterVisualizer::step (float dt)
 {
-    time += dt * (physics.frozen ? 0.15f : 1.0f);
+    // Breaker bends time itself: half speed, frozen or running backwards. Reverb freeze almost stops it.
+    flowTime = follow (flowTime, physics.frozen ? 0.15f : physics.flow, dt, 0.08f, 0.08f);
+    time += dt * flowTime;
+    sPan = follow (sPan, physics.pan, dt, 0.06f, 0.06f);
+    sSquash = follow (sSquash, physics.squash, dt, 0.03f, 0.08f);
+    sway = physics.currents * (std::sin (time * 0.7f) * 0.8f + noise3 (time * 2.2f, 3.0f, 1.0f) * 0.35f);
 
     Inputs in;
     if (getInputs) in = getInputs();
@@ -110,6 +115,27 @@ void MatterVisualizer::step (float dt)
         spawnAccumulator -= 1.0f;
         const int i = random.nextInt (numPoints / 2) + numPoints * 3 / 4;   // upper half of the outline
         spawnParticle (points[(size_t) (i % numPoints)], 0.6f + sHigh * 1.4f);
+    }
+
+    // Rebotes: every hit throws a droplet off the mass, which falls and bounces on the floor.
+    if (lastHits < 0 || physics.satellites <= 0.0f) lastHits = physics.hits;
+    for (int k = 0; k < 4 && lastHits != physics.hits; ++k) { ++lastHits; spawnDroplet(); }
+    lastHits = physics.hits;
+    const float floorY = (float) getHeight() * 0.86f;
+    for (auto& d : droplets)
+    {
+        if (! d.alive) continue;
+        d.life -= dt;
+        d.vel.y += 420.0f * dt;
+        d.pos += d.vel * dt;
+        if (d.pos.y > floorY - d.radius && d.vel.y > 0.0f)
+        {
+            d.pos.y = floorY - d.radius;
+            d.vel.y *= -0.62f;
+            d.vel.x *= 0.85f;
+            d.radius *= 0.9f;
+        }
+        if (d.life <= 0.0f || d.radius < 0.8f || d.pos.x < -20.0f || d.pos.x > (float) getWidth() + 20.0f) d.alive = false;
     }
 
     const float ceiling = 6.0f;
@@ -137,12 +163,32 @@ void MatterVisualizer::spawnParticle (const juce::Point<float>& at, float upward
     }
 }
 
+void MatterVisualizer::spawnDroplet()
+{
+    for (auto& d : droplets)
+    {
+        if (d.alive) continue;
+        const int i = random.nextInt (numPoints);
+        d.alive = true;
+        d.pos = points[(size_t) i];
+        const auto out = (d.pos - centre);
+        const float len = juce::jmax (1.0f, out.getDistanceFromOrigin());
+        d.vel = out / len * (90.0f + random.nextFloat() * 120.0f) + juce::Point<float> (0.0f, -140.0f - random.nextFloat() * 80.0f);
+        d.radius = baseRadius * (0.07f + 0.10f * physics.satellites) * (0.6f + random.nextFloat() * 0.6f);
+        d.life = 2.2f + random.nextFloat();
+        return;
+    }
+}
+
 void MatterVisualizer::buildOutline()
 {
     const float t = time;
     const float radius = baseRadius * (0.88f + 0.42f * sLevel) * (1.0f - 0.25f * physics.density);
-    const float widen = 1.0f + 0.14f * sLow + 0.45f * physics.polarity;
-    const float flatten = 1.0f - 0.07f * sLow;
+    const float widen = (1.0f + 0.14f * sLow + 0.45f * physics.polarity) * (1.0f + 0.18f * sSquash);
+    const float flatten = (1.0f - 0.07f * sLow) * (1.0f - 0.28f * sSquash);
+    const float cx = centre.x + sPan * baseRadius * 0.7f + sway * baseRadius * 0.16f;
+    const float cy = centre.y - physics.density * baseRadius * 0.3f + sSquash * baseRadius * 0.18f;
+    const float heat = physics.heat;
 
     for (int i = 0; i < numPoints; ++i)
     {
@@ -157,7 +203,18 @@ void MatterVisualizer::buildOutline()
         r += sMid * 0.07f * noise3 (ca * 2.3f + 5.0f, sa * 2.3f, t * 1.15f);           // elastic crests
         r += sHigh * 0.04f * noise3 (ca * 6.0f + 9.0f, sa * 6.0f, t * 5.5f);           // nervous edge
 
-        points[(size_t) i] = { centre.x + ca * radius * r * widen, centre.y + sa * radius * r * flatten };
+        // Temperature: the surface boils; fold grows sharp crests; bit freezes into crystal steps.
+        r += heat * (0.035f + 0.05f * sLevel) * noise3 (ca * 4.0f + 3.0f, sa * 4.0f, t * 4.0f);
+        if (physics.heatMode == 1) r += heat * 0.11f * (std::abs (std::sin (5.0f * a + t * 1.3f)) - 0.4f);
+        if (physics.heatMode == 2 && heat > 0.01f)
+        {
+            const float steps = 16.0f - 10.0f * heat;
+            r = std::round (r * steps) / steps;
+        }
+
+        // Currents (tape): the mass sways and shears like something carried by water.
+        const float shear = sway * 0.14f * sa;
+        points[(size_t) i] = { cx + (ca + shear) * radius * r * widen, cy + sa * radius * r * flatten };
     }
 
     // Closed Catmull-Rom spline through the points.
@@ -176,6 +233,59 @@ void MatterVisualizer::buildOutline()
 }
 
 //==============================================================================
+void MatterVisualizer::paintLaws (juce::Graphics& g, juce::Rectangle<float> bounds)
+{
+    const auto accent = colours::accent;
+    const auto box = outline.getBounds();
+    const auto c = box.getCentre();
+
+    // Wider: two poles of light pull the mass apart.
+    if (physics.polarity > 0.01f)
+    {
+        for (int side = -1; side <= 1; side += 2)
+        {
+            const auto pole = juce::Point<float> (c.x + (float) side * bounds.getWidth() * 0.36f, c.y);
+            const float pr = baseRadius * (0.9f + 0.5f * physics.polarity);
+            juce::ColourGradient glow (accent.brighter (0.5f).withAlpha (0.22f * physics.polarity), pole.x, pole.y,
+                                       accent.withAlpha (0.0f), pole.x + pr, pole.y, true);
+            g.setGradientFill (glow);
+            g.fillEllipse (juce::Rectangle<float> (pr * 2.0f, pr * 2.0f).withCentre (pole));
+        }
+    }
+
+    // Reverb: the edges evaporate into a mist that fills the chamber.
+    if (physics.fog > 0.01f)
+    {
+        const float fr = baseRadius * (2.2f + 1.4f * physics.fog);
+        juce::ColourGradient mist ((physics.frozen ? juce::Colours::white : accent.brighter (0.3f)).withAlpha (0.16f * physics.fog), c.x, c.y,
+                                   accent.withAlpha (0.0f), c.x + fr, c.y, true);
+        g.setGradientFill (mist);
+        g.fillEllipse (juce::Rectangle<float> (fr * 2.4f, fr * 1.5f).withCentre (c));
+        for (int k = 0; k < 3; ++k)
+        {
+            const float s = 1.08f + 0.12f * (float) k * physics.fog;
+            g.setColour (accent.brighter (0.6f).withAlpha (0.10f * physics.fog));
+            g.strokePath (outline, juce::PathStrokeType (6.0f + 6.0f * (float) k), juce::AffineTransform::scale (s, s, c.x, c.y));
+        }
+    }
+
+    // Delay: ghost silhouettes peel off the mass and drift away, fading like echoes.
+    if (physics.ghosts > 0.01f)
+    {
+        for (int k = 0; k < 3; ++k)
+        {
+            const float ph = std::fmod (std::abs (time) * 0.35f + (float) k / 3.0f, 1.0f);
+            const float dir = k % 2 == 0 ? 1.0f : -1.0f;
+            const auto tf = juce::AffineTransform::scale (1.0f + 0.25f * ph, 1.0f + 0.25f * ph, c.x, c.y)
+                                .translated (dir * ph * baseRadius * 1.6f, -ph * baseRadius * 0.3f);
+            g.setColour (accent.brighter (0.4f).withAlpha (0.20f * physics.ghosts * (1.0f - ph)));
+            g.fillPath (outline, tf);
+            g.setColour (accent.brighter (0.9f).withAlpha (0.25f * physics.ghosts * (1.0f - ph)));
+            g.strokePath (outline, juce::PathStrokeType (1.0f), tf);
+        }
+    }
+}
+
 void MatterVisualizer::paint (juce::Graphics& g)
 {
     const auto bounds = getLocalBounds().toFloat().reduced (1.0f);
@@ -213,10 +323,12 @@ void MatterVisualizer::paint (juce::Graphics& g)
         g.fillEllipse (juce::Rectangle<float> (w * 2.0f, w * 0.34f).withCentre (floorC));
     }
 
+    paintLaws (g, bounds);
+
     // The mass.
     const auto box = outline.getBounds();
     {
-        const auto hot = accent.brighter (0.75f);
+        const auto hot = accent.brighter (0.75f).interpolatedWith (juce::Colour (0xffffa25c), physics.heat * 0.45f);
         juce::ColourGradient body (hot.withAlpha (0.96f), box.getX() + box.getWidth() * 0.38f, box.getY() + box.getHeight() * 0.32f,
                                    accent.darker (0.55f).withAlpha (0.92f), box.getRight(), box.getBottom(), true);
         body.addColour (0.55, accent.withAlpha (0.9f));
@@ -257,6 +369,78 @@ void MatterVisualizer::paint (juce::Graphics& g)
         g.fillEllipse (juce::Rectangle<float> (p.size * 4.0f, p.size * 4.0f).withCentre (p.pos));
         g.setColour (spark.withAlpha (alpha));
         g.fillEllipse (juce::Rectangle<float> (p.size, p.size).withCentre (p.pos));
+    }
+
+    // Layers (enhancer): core, outline and halo separate into three skins.
+    if (physics.layers > 0.01f)
+    {
+        const auto c = box.getCentre();
+        for (int k = 1; k <= 2; ++k)
+        {
+            const float s = 1.0f + (0.07f + 0.05f * sMid) * (float) k * physics.layers;
+            g.setColour (accent.brighter (0.8f).withAlpha (0.28f * physics.layers / (float) k));
+            g.strokePath (outline, juce::PathStrokeType (1.0f), juce::AffineTransform::scale (s, s, c.x, c.y));
+        }
+        g.setColour (juce::Colours::white.withAlpha (0.10f * physics.layers));
+        g.fillPath (outline, juce::AffineTransform::scale (0.62f, 0.62f, c.x, c.y - box.getHeight() * 0.05f));
+    }
+
+    // Sparkless: luminous grains orbiting the mass, twinkling as the engine fires them.
+    if (physics.sparkle > 0.01f)
+    {
+        const int count = 6 + (int) (physics.sparkle * 30.0f);
+        for (int k = 0; k < count; ++k)
+        {
+            const float fk = (float) k;
+            const float ang = fk * 2.399963f + time * (0.25f + 0.05f * (float) (k % 5)) * (k % 2 == 0 ? 1.0f : -1.0f);
+            const float dist = baseRadius * (1.25f + 0.65f * (0.5f + 0.5f * noise3 (fk * 1.7f, time * 0.3f, 2.0f)));
+            const auto pos = juce::Point<float> (box.getCentreX() + std::cos (ang) * dist * 1.3f, box.getCentreY() + std::sin (ang) * dist * 0.8f);
+            const float tw = juce::jmax (0.0f, noise3 (fk * 3.1f, time * 3.0f, 5.0f));
+            const float sz = 1.2f + 2.4f * tw;
+            g.setColour (spark.withAlpha (0.18f * physics.sparkle * (0.4f + tw)));
+            g.fillEllipse (juce::Rectangle<float> (sz * 5.0f, sz * 5.0f).withCentre (pos));
+            g.setColour (juce::Colours::white.withAlpha (juce::jmin (1.0f, 0.3f + tw) * physics.sparkle));
+            g.fillEllipse (juce::Rectangle<float> (sz, sz).withCentre (pos));
+        }
+    }
+
+    // Dust (tape noise): specks suspended in the chamber, drifting slowly.
+    if (physics.dust > 0.01f)
+    {
+        const int count = 8 + (int) (physics.dust * 34.0f);
+        for (int k = 0; k < count; ++k)
+        {
+            const float fk = (float) k;
+            const float x = bounds.getX() + bounds.getWidth() * (0.5f + 0.5f * noise3 (fk * 0.73f, time * 0.04f, 11.0f) * 1.6f);
+            const float y = bounds.getY() + bounds.getHeight() * (0.5f + 0.5f * noise3 (fk * 0.91f, time * 0.05f, 23.0f) * 1.6f);
+            g.setColour (juce::Colours::white.withAlpha (0.07f + 0.18f * physics.dust * (0.5f + 0.5f * noise3 (fk, time * 2.0f, 4.0f))));
+            g.fillRect (juce::Rectangle<float> (1.4f, 1.4f).withCentre ({ x, y }));
+        }
+    }
+
+    // Frozen reverb: the mist crystallises into facets across the mass.
+    if (physics.frozen)
+    {
+        juce::Path facets;
+        for (int i = 0; i < numPoints; i += 4)
+        {
+            facets.startNewSubPath (points[(size_t) i]);
+            facets.lineTo (points[(size_t) ((i + numPoints / 2 - 3) % numPoints)]);
+        }
+        g.setColour (juce::Colours::white.withAlpha (0.22f));
+        g.strokePath (facets, juce::PathStrokeType (0.8f));
+    }
+
+    // Rebotes droplets.
+    for (auto& d : droplets)
+    {
+        if (! d.alive) continue;
+        const float alpha = juce::jlimit (0.0f, 1.0f, d.life);
+        const auto rect = juce::Rectangle<float> (d.radius * 2.0f, d.radius * 2.0f).withCentre (d.pos);
+        juce::ColourGradient drop (accent.brighter (0.9f).withAlpha (alpha), rect.getX() + rect.getWidth() * 0.35f, rect.getY() + rect.getHeight() * 0.3f,
+                                   accent.darker (0.3f).withAlpha (alpha * 0.9f), rect.getRight(), rect.getBottom(), true);
+        g.setGradientFill (drop);
+        g.fillEllipse (rect);
     }
 
     // Inner shadow: the chamber is sunk into the panel.

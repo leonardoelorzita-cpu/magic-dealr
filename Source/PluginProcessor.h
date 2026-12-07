@@ -5,6 +5,7 @@
 #include "PresetManager.h"
 #include "dsp/FxChain.h"
 #include "dsp/Analysis.h"
+#include "dsp/DspUtil.h"
 
 /** Magic Dealr: a stereo creative multi-effect (10 modules in a reorderable chain, 4 macros). */
 class MagicDealrAudioProcessor : public juce::AudioProcessor,
@@ -99,6 +100,11 @@ private:
     std::atomic<float>* outGainParam = nullptr;
     std::atomic<float>* mixParam = nullptr;
     std::atomic<float>* limiterParam = nullptr;
+    std::atomic<float>* lowCutParam = nullptr;
+    std::atomic<float>* highCutParam = nullptr;
+    std::array<md::dsp::Biquad, 2> masterHp, masterLp;
+    float lastLowCut = -1.0f, lastHighCut = -1.0f;
+    int reportedLatency = 0;
     std::array<std::atomic<float>*, md::params::numMacros> macroParams {};
     std::array<std::atomic<float>*, md::numModules> onParams {}, amountParams {}, mixParams {};
     std::array<std::atomic<float>, md::numModules> effectiveAmount {};

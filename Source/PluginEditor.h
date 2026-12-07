@@ -25,7 +25,9 @@ public:
 
     void selectModule (md::ModuleId id);
     md::ui::MatterVisualizer& getChamber() noexcept { return chamber; }   // snapshot tool
+    md::ui::ModulePanel& getModulePanel() noexcept { return modulePanel; }
     void refreshAll();                                                   // snapshot tool
+    void updatePhysics();                                                // chamber laws from the chain
 
 private:
     struct Panel { juce::Rectangle<int> bounds; juce::String title; };

@@ -1,5 +1,5 @@
 // Developer tool: renders the Magic Dealr editor to PNG, headlessly, with audio flowing so the Matter Chamber moves.
-// Usage: MagicDealrSnapshot <out.png> [--skin N] [--preset N] [--select N] [--quiet] [--scale S]
+// Usage: MagicDealrSnapshot <out.png> [--skin N] [--preset N] [--select N] [--quiet] [--scale S] [--more]
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
@@ -53,6 +53,7 @@ int main (int argc, char** argv)
                      juce::roundToInt (MagicDealrAudioProcessorEditor::baseHeight * scale));
     if (argValue ("--select").isNotEmpty()) editor->selectModule ((md::ModuleId) argValue ("--select").getIntValue());
     editor->refreshAll();
+    if (args.contains ("--more")) editor->getModulePanel().setMorePage (true);
     editor->getChamber().advance (2.5, 150);
 
     auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
