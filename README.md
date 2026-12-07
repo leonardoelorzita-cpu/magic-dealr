@@ -35,7 +35,14 @@ Además: **low cut / high cut master**, latencia dinámica (solo cuentan los efe
 
 ### La Cámara de Materia
 
-Un solo visualizador: una masa de materia sonora dentro de un recipiente oscuro. Los **graves** le dan viscosidad y peso, los **medios** tensión superficial (pliegues y crestas) y los **agudos** volatilidad (chispas que se subliman hacia arriba). Cada efecto encendido altera una ley física según cuánto trabaja: Pitch cambia la densidad (flota o se hunde), Breaker dobla el tiempo y aplasta o empuja la masa, Rebotes lanza gotas que caen y rebotan en el suelo, Saturation la calienta (hierve, crestas afiladas en fold, escalones de cristal en bit), Tape la mece y llena la cámara de polvo, Enhancer separa núcleo, contorno y halo, Sparkless hace orbitar granos de luz, Delay suelta siluetas fantasma, Reverb la evapora en niebla (y la cristaliza con freeze) y Wider la estira entre dos polos. Ver `Source/ui/MatterVisualizer.h`.
+Un solo visualizador en 3D: una sustancia de **obsidiana líquida / vidrio iridiscente / ferrofluido** dentro de una cámara de contención negra. Es un **fragment shader GLSL** (OpenGL solo en ese componente, el resto de la UI sigue igual) que hace raymarching de un campo de distancia con hasta 10 metaballs unidas con *smooth minimum*: tensión superficial real, puentes líquidos y gotas que se separan y vuelven a unirse. Fresnel, reflejos especulares nítidos, iridiscencia de película delgada, esmerilado, halo volumétrico y chispas en suspensión.
+
+- **Graves**: radio e inercia del núcleo. **Medios**: ondas orgánicas en la superficie. **Agudos**: vibración fina y micro-gotas brillantes.
+- **Rebotes** lanza gotas que rebotan contra las paredes y regresan; **Breaker** dobla el tiempo y aplasta o empuja la masa; **Pitch** la hace flotar o hundirse.
+- **Saturation** la calienta (incandescencia, iridiscencia, crestas afiladas en fold, cristal en bit); **Tape** la mece y la esmerila con polvo; **Enhancer** sube la iridiscencia.
+- **Reverb / Delay / Sparkless** envuelven el núcleo en niebla, reflejos y granos de luz; **Wider** separa dos lóbulos unidos por un puente central.
+
+Sin OpenGL (herramienta Snapshot o una máquina donde el shader no corre) la misma escena se calcula por CPU (`Source/ui/MatterScene.cpp`).
 
 ---
 
@@ -79,7 +86,8 @@ Source/
                Effects.h + ColorEffects / SpaceEffects / MovementEffects (los 10 motores),
                DspUtil (filtros, líneas de retardo, ruido), Analysis (bandas, limitador)
   ui/          CustomLookAndFeel y Widgets (estética w Dealr), ChainStrip (tarjetas),
-               MatterVisualizer (Cámara de Materia), Panels (efecto seleccionado, medidores)
+               MatterVisualizer (física de la Cámara de Materia), MatterScene (shader GLSL + respaldo CPU),
+               Panels (efecto seleccionado, medidores)
   PluginProcessor / PluginEditor / Parameters / PresetManager
 Resources/data presets.json, macros.json
 Resources/fonts Poppins (SIL Open Font License)

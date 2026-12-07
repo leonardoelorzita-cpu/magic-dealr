@@ -6,29 +6,6 @@ namespace md::ui
 
 namespace
 {
-    // Smooth 3D value noise (deterministic). Sampling it on a circle (cos, sin) gives a seamless closed shape.
-    float hash (int x, int y, int z)
-    {
-        auto h = (juce::uint32) (x * 374761393 + y * 668265263 + z * 2147483647);
-        h = (h ^ (h >> 13)) * 1274126177u;
-        h ^= h >> 16;
-        return (float) (h & 0xffffff) / (float) 0xffffff * 2.0f - 1.0f;
-    }
-
-    float smooth (float t) { return t * t * (3.0f - 2.0f * t); }
-
-    float noise3 (float x, float y, float z)
-    {
-        const int xi = (int) std::floor (x), yi = (int) std::floor (y), zi = (int) std::floor (z);
-        const float xf = smooth (x - (float) xi), yf = smooth (y - (float) yi), zf = smooth (z - (float) zi);
-        auto lerp = [] (float a, float b, float t) { return a + (b - a) * t; };
-        const float x00 = lerp (hash (xi, yi, zi),         hash (xi + 1, yi, zi),         xf);
-        const float x10 = lerp (hash (xi, yi + 1, zi),     hash (xi + 1, yi + 1, zi),     xf);
-        const float x01 = lerp (hash (xi, yi, zi + 1),     hash (xi + 1, yi, zi + 1),     xf);
-        const float x11 = lerp (hash (xi, yi + 1, zi + 1), hash (xi + 1, yi + 1, zi + 1), xf);
-        return lerp (lerp (x00, x10, yf), lerp (x01, x11, yf), zf);
-    }
-
     /** One-pole follower with separate rise and fall times (seconds). */
     float follow (float current, float target, float dt, float rise, float fall)
     {
@@ -47,6 +24,10 @@ namespace
             default: return "";
         }
     }
+
+    float toLinear (float c) { return std::pow (c, 2.2f); }
+
+    constexpr float corner = 18.0f;
 }
 
 //==============================================================================
@@ -55,9 +36,19 @@ MatterVisualizer::MatterVisualizer()
     setOpaque (false);
     setInterceptsMouseClicks (false, false);
     vblank = std::make_unique<juce::VBlankAttachment> (this, [this] (double t) { tick (t); });
+
+    // OpenGL only for this component: the shader draws the chamber, the component's own paint()
+    // (caption, rim, corners) is composited on top by JUCE.
+    glContext.setRenderer (this);
+    glContext.setComponentPaintingEnabled (true);
+    glContext.setContinuousRepainting (true);
+    glContext.attachTo (*this);
 }
 
-MatterVisualizer::~MatterVisualizer() = default;
+MatterVisualizer::~MatterVisualizer()
+{
+    glContext.detach();
+}
 
 void MatterVisualizer::setFocus (int groupIndex, const juce::String& moduleName)
 {
@@ -68,10 +59,7 @@ void MatterVisualizer::setFocus (int groupIndex, const juce::String& moduleName)
 
 void MatterVisualizer::resized()
 {
-    const auto r = getLocalBounds().toFloat();
-    centre = { r.getCentreX(), r.getCentreY() + r.getHeight() * 0.04f };
-    baseRadius = juce::jmin (r.getWidth(), r.getHeight()) * 0.2f;
-    buildOutline();
+    buildScene();
 }
 
 void MatterVisualizer::tick (double now)
@@ -79,7 +67,9 @@ void MatterVisualizer::tick (double now)
     const float dt = lastTime < 0.0 ? 1.0f / 60.0f : (float) juce::jlimit (0.0, 0.1, now - lastTime);
     lastTime = now;
     step (dt);
-    repaint();
+    // On the GPU the overlay never changes per frame; the CPU fallback redraws at ~30 fps.
+    if (! gpuRunning.load() && (++cpuFrame & 1) == 0)
+        repaint();
 }
 
 void MatterVisualizer::advance (double seconds, int steps)
@@ -88,14 +78,12 @@ void MatterVisualizer::advance (double seconds, int steps)
     for (int i = 0; i < steps; ++i) step (dt);
 }
 
+//==============================================================================
 void MatterVisualizer::step (float dt)
 {
     // Breaker bends time itself: half speed, frozen or running backwards. Reverb freeze almost stops it.
-    flowTime = follow (flowTime, physics.frozen ? 0.15f : physics.flow, dt, 0.08f, 0.08f);
-    time += dt * flowTime;
-    sPan = follow (sPan, physics.pan, dt, 0.06f, 0.06f);
-    sSquash = follow (sSquash, physics.squash, dt, 0.03f, 0.08f);
-    sway = physics.currents * (std::sin (time * 0.7f) * 0.8f + noise3 (time * 2.2f, 3.0f, 1.0f) * 0.35f);
+    flowRate = follow (flowRate, physics.frozen ? 0.15f : physics.flow, dt, 0.08f, 0.08f);
+    time += dt * flowRate;
 
     Inputs in;
     if (getInputs) in = getInputs();
@@ -105,62 +93,90 @@ void MatterVisualizer::step (float dt)
     sMid   = follow (sMid,   in.mid,   dt, 0.05f, 0.28f);
     sHigh  = follow (sHigh,  in.high,  dt, 0.015f, 0.12f);
     sLevel = follow (sLevel, in.level, dt, 0.05f, 0.40f);
+    sPan = follow (sPan, physics.pan, dt, 0.06f, 0.06f);
+    sSquash = follow (sSquash, physics.squash, dt, 0.03f, 0.08f);
+    sPolarity = follow (sPolarity, physics.polarity, dt, 0.25f, 0.25f);
+    sDensity = follow (sDensity, physics.density, dt, 0.3f, 0.3f);
 
-    buildOutline();
-
-    // Volatility: highs sublimate into dust rising from the upper surface (plus a faint idle drift).
-    spawnAccumulator += dt * (sHigh * 70.0f + sLevel * 6.0f + 0.6f);
-    while (spawnAccumulator >= 1.0f)
+    // The core: a heavy spring. More lows = more mass = more inertia.
     {
-        spawnAccumulator -= 1.0f;
-        const int i = random.nextInt (numPoints / 2) + numPoints * 3 / 4;   // upper half of the outline
-        spawnParticle (points[(size_t) (i % numPoints)], 0.6f + sHigh * 1.4f);
+        const float tx = sPan * 0.9f;
+        const float ty = sDensity * 0.35f - sSquash * 0.15f + 0.05f * std::sin (time * 0.8f);
+        const float k = 16.0f / (1.0f + 2.5f * sLow);
+        const float damp = 2.0f * std::sqrt (k) * 0.55f;
+        coreVX += ((tx - coreX) * k - coreVX * damp) * dt;
+        coreVY += ((ty - coreY) * k - coreVY * damp) * dt;
+        coreX += coreVX * dt;
+        coreY += coreVY * dt;
     }
 
-    // Rebotes: every hit throws a droplet off the mass, which falls and bounces on the floor.
+    // Rebotes: every hit throws a droplet off the core; it bounces off the chamber walls, then is pulled home.
     if (lastHits < 0 || physics.satellites <= 0.0f) lastHits = physics.hits;
-    for (int k = 0; k < 4 && lastHits != physics.hits; ++k) { ++lastHits; spawnDroplet(); }
+    for (int k = 0; k < 2 && lastHits != physics.hits; ++k) { ++lastHits; spawnDroplet(); }
     lastHits = physics.hits;
-    const float floorY = (float) getHeight() * 0.86f;
+
+    const float aspect = getHeight() > 0 ? (float) getWidth() / (float) getHeight() : 1.9f;
+    const float wallX = 1.3f * aspect - 0.25f, wallY = 1.05f, wallZ = 0.9f;
     for (auto& d : droplets)
     {
         if (! d.alive) continue;
-        d.life -= dt;
-        d.vel.y += 420.0f * dt;
-        d.pos += d.vel * dt;
-        if (d.pos.y > floorY - d.radius && d.vel.y > 0.0f)
+        d.life += dt;
+        if (d.life < 1.7f)
         {
-            d.pos.y = floorY - d.radius;
-            d.vel.y *= -0.62f;
-            d.vel.x *= 0.85f;
-            d.radius *= 0.9f;
+            d.vy -= 4.2f * dt;
         }
-        if (d.life <= 0.0f || d.radius < 0.8f || d.pos.x < -20.0f || d.pos.x > (float) getWidth() + 20.0f) d.alive = false;
+        else
+        {
+            // Surface tension wins: the droplet is drawn back and merges into the mass.
+            d.vx += ((coreX - d.x) * 9.0f - d.vx * 3.5f) * dt;
+            d.vy += ((coreY - d.y) * 9.0f - d.vy * 3.5f) * dt;
+            d.vz += ((0.0f - d.z) * 9.0f - d.vz * 3.5f) * dt;
+            if (d.life > 3.2f) d.r *= std::exp (-dt * 3.0f);
+        }
+        d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+        auto bounce = [] (float& p, float& v, float limit)
+        {
+            if (p > limit && v > 0.0f) { p = limit; v = -v * 0.72f; }
+            if (p < -limit && v < 0.0f) { p = -limit; v = -v * 0.72f; }
+        };
+        bounce (d.x, d.vx, wallX - d.r);
+        bounce (d.y, d.vy, wallY - d.r);
+        bounce (d.z, d.vz, wallZ - d.r);
+        if (d.r < 0.02f || d.life > 5.0f) d.alive = false;
     }
 
-    const float ceiling = 6.0f;
-    for (auto& p : particles)
+    // Sparks: highs shed micro-droplets, Sparkless makes grains of light, Tape leaves dust,
+    // Delay / Reverb release reflections into the mist.
+    sparkAccumulator += dt * (sHigh * 22.0f + sLevel * 1.5f + physics.sparkle * 18.0f + (physics.ghosts + physics.fog * 0.5f) * 6.0f);
+    dustAccumulator += dt * physics.dust * 6.0f;
+    while (sparkAccumulator >= 1.0f)
     {
-        if (! p.alive) continue;
-        p.life -= dt;
-        if (p.life <= 0.0f || p.pos.y < ceiling) { p.alive = false; continue; }
-        p.vel.x += (noise3 (p.pos.x * 0.02f, p.pos.y * 0.02f, time * 0.5f) * 30.0f - p.vel.x * 0.5f) * dt;
-        p.pos += p.vel * dt;
+        sparkAccumulator -= 1.0f;
+        const float total = sHigh * 22.0f + sLevel * 1.5f + physics.sparkle * 18.0f + (physics.ghosts + physics.fog * 0.5f) * 6.0f;
+        const float r = random.nextFloat() * juce::jmax (0.001f, total);
+        spawnSpark (r < sHigh * 22.0f + sLevel * 1.5f ? 0 : (r < sHigh * 22.0f + sLevel * 1.5f + physics.sparkle * 18.0f ? 1 : 3));
     }
-}
+    while (dustAccumulator >= 1.0f) { dustAccumulator -= 1.0f; spawnSpark (2); }
 
-void MatterVisualizer::spawnParticle (const juce::Point<float>& at, float upward)
-{
-    for (auto& p : particles)
+    for (auto& s : sparks)
     {
-        if (p.alive) continue;
-        p.alive = true;
-        p.pos = at;
-        p.vel = { (random.nextFloat() - 0.5f) * 18.0f, -(14.0f + random.nextFloat() * 34.0f) * upward };
-        p.maxLife = p.life = 0.8f + random.nextFloat() * 1.1f;
-        p.size = 0.8f + random.nextFloat() * 1.6f;
-        return;
+        if (! s.alive) continue;
+        s.life -= dt;
+        if (s.life <= 0.0f) { s.alive = false; continue; }
+        if (s.kind == 1)   // grains orbit the mass
+        {
+            const float dx = s.x - coreX, dz = s.z;
+            s.vx += (-dz * 1.2f - dx * 0.3f) * dt;
+            s.vz += (dx * 1.2f - dz * 0.3f) * dt;
+        }
+        else if (s.kind == 0)
+        {
+            s.vy += 0.3f * dt;
+        }
+        s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
     }
+
+    buildScene();
 }
 
 void MatterVisualizer::spawnDroplet()
@@ -168,294 +184,263 @@ void MatterVisualizer::spawnDroplet()
     for (auto& d : droplets)
     {
         if (d.alive) continue;
-        const int i = random.nextInt (numPoints);
+        const float ang = random.nextFloat() * juce::MathConstants<float>::twoPi;
+        const float coreR = 0.5f + 0.22f * sLow;
         d.alive = true;
-        d.pos = points[(size_t) i];
-        const auto out = (d.pos - centre);
-        const float len = juce::jmax (1.0f, out.getDistanceFromOrigin());
-        d.vel = out / len * (90.0f + random.nextFloat() * 120.0f) + juce::Point<float> (0.0f, -140.0f - random.nextFloat() * 80.0f);
-        d.radius = baseRadius * (0.07f + 0.10f * physics.satellites) * (0.6f + random.nextFloat() * 0.6f);
-        d.life = 2.2f + random.nextFloat();
+        d.life = 0.0f;
+        d.x = coreX + std::cos (ang) * coreR * 0.8f;
+        d.y = coreY + 0.3f;
+        d.z = std::sin (ang) * 0.2f;
+        d.vx = std::cos (ang) * (1.4f + random.nextFloat() * 1.6f);
+        d.vy = 2.2f + random.nextFloat() * 1.4f;
+        d.vz = (random.nextFloat() - 0.5f) * 1.2f;
+        d.r = 0.11f + 0.13f * physics.satellites * (0.7f + 0.5f * random.nextFloat());
         return;
     }
 }
 
-void MatterVisualizer::buildOutline()
+void MatterVisualizer::spawnSpark (int kind)
 {
-    const float t = time;
-    const float radius = baseRadius * (0.88f + 0.42f * sLevel) * (1.0f - 0.25f * physics.density);
-    const float widen = (1.0f + 0.14f * sLow + 0.45f * physics.polarity) * (1.0f + 0.18f * sSquash);
-    const float flatten = (1.0f - 0.07f * sLow) * (1.0f - 0.28f * sSquash);
-    const float cx = centre.x + sPan * baseRadius * 0.7f + sway * baseRadius * 0.16f;
-    const float cy = centre.y - physics.density * baseRadius * 0.3f + sSquash * baseRadius * 0.18f;
-    const float heat = physics.heat;
-
-    for (int i = 0; i < numPoints; ++i)
+    for (auto& s : sparks)
     {
-        const float a = juce::MathConstants<float>::twoPi * (float) i / (float) numPoints - juce::MathConstants<float>::halfPi;
-        const float ca = std::cos (a), sa = std::sin (a);
-
-        float r = 1.0f;
-        r += 0.03f * std::sin (t * 0.9f + a * 2.0f);                                   // idle breathing
-        r += (0.05f + 0.24f * sLow) * noise3 (ca * 0.9f, sa * 0.9f, t * 0.32f);        // viscous lumps (slow)
-        r += 0.11f * sLow * juce::jmax (0.0f, sa);                                     // weight: the bottom sags
-        r += sMid * 0.075f * std::sin (6.0f * a + t * 2.6f) * (0.7f + 0.3f * noise3 (ca, sa, t));   // folds
-        r += sMid * 0.07f * noise3 (ca * 2.3f + 5.0f, sa * 2.3f, t * 1.15f);           // elastic crests
-        r += sHigh * 0.04f * noise3 (ca * 6.0f + 9.0f, sa * 6.0f, t * 5.5f);           // nervous edge
-
-        // Temperature: the surface boils; fold grows sharp crests; bit freezes into crystal steps.
-        r += heat * (0.035f + 0.05f * sLevel) * noise3 (ca * 4.0f + 3.0f, sa * 4.0f, t * 4.0f);
-        if (physics.heatMode == 1) r += heat * 0.11f * (std::abs (std::sin (5.0f * a + t * 1.3f)) - 0.4f);
-        if (physics.heatMode == 2 && heat > 0.01f)
+        if (s.alive) continue;
+        s.alive = true;
+        s.kind = kind;
+        const float coreR = 0.5f + 0.22f * sLow;
+        const float a = random.nextFloat() * juce::MathConstants<float>::twoPi;
+        const float b = (random.nextFloat() - 0.5f) * juce::MathConstants<float>::pi;
+        const float dx = std::cos (a) * std::cos (b), dy = std::sin (b), dz = std::sin (a) * std::cos (b);
+        switch (kind)
         {
-            const float steps = 16.0f - 10.0f * heat;
-            r = std::round (r * steps) / steps;
+            case 0:   // micro-droplets from the upper surface
+                s.x = coreX + dx * coreR; s.y = coreY + std::abs (dy) * coreR + 0.1f; s.z = dz * coreR;
+                s.vx = dx * 0.3f; s.vy = 0.5f + random.nextFloat() * 0.8f; s.vz = dz * 0.3f;
+                s.maxLife = s.life = 0.7f + random.nextFloat() * 0.9f;
+                s.power = 0.6f + sHigh;
+                break;
+            case 1:   // grains of light around the mass
+            {
+                const float rr = coreR * (1.5f + random.nextFloat() * 1.2f);
+                s.x = coreX + dx * rr * 1.3f; s.y = coreY + dy * rr * 0.6f; s.z = dz * rr;
+                s.vx = s.vy = s.vz = 0.0f;
+                s.maxLife = s.life = 0.4f + random.nextFloat() * 0.9f;
+                s.power = 0.7f + random.nextFloat() * 0.8f;
+                break;
+            }
+            case 2:   // dust suspended in the chamber
+                s.x = (random.nextFloat() - 0.5f) * 4.0f; s.y = (random.nextFloat() - 0.5f) * 2.2f; s.z = (random.nextFloat() - 0.5f) * 1.6f;
+                s.vx = (random.nextFloat() - 0.5f) * 0.06f; s.vy = (random.nextFloat() - 0.5f) * 0.04f; s.vz = 0.0f;
+                s.maxLife = s.life = 3.0f + random.nextFloat() * 3.0f;
+                s.power = 0.10f + 0.08f * random.nextFloat();
+                break;
+            default:  // reflections leaving the mass into the mist
+                s.x = coreX + dx * coreR; s.y = coreY + dy * coreR; s.z = dz * coreR;
+                s.vx = dx * 0.5f; s.vy = dy * 0.3f + 0.1f; s.vz = dz * 0.4f;
+                s.maxLife = s.life = 1.2f + random.nextFloat();
+                s.power = 0.35f;
+                break;
         }
-
-        // Currents (tape): the mass sways and shears like something carried by water.
-        const float shear = sway * 0.14f * sa;
-        points[(size_t) i] = { cx + (ca + shear) * radius * r * widen, cy + sa * radius * r * flatten };
+        return;
     }
+}
 
-    // Closed Catmull-Rom spline through the points.
-    outline.clear();
-    outline.preallocateSpace (numPoints * 7 + 4);
-    outline.startNewSubPath (points[0]);
-    for (int i = 0; i < numPoints; ++i)
+void MatterVisualizer::buildScene()
+{
+    auto& sc = scene;
+    sc.time = time;
+    const auto acc = colours::accent;
+    sc.accent[0] = toLinear (acc.getFloatRed());
+    sc.accent[1] = toLinear (acc.getFloatGreen());
+    sc.accent[2] = toLinear (acc.getFloatBlue());
+    sc.low = sLow; sc.mid = sMid; sc.high = sHigh; sc.level = sLevel;
+
+    const float heat = physics.heat;
+    sc.heat = heat;
+    sc.fold = physics.heatMode == 1 ? heat : 0.0f;
+    sc.crystal = juce::jmax (physics.heatMode == 2 ? heat * 0.6f : 0.0f, physics.frozen ? 0.45f : 0.0f);
+    sc.frost = juce::jlimit (0.0f, 1.0f, physics.dust * 0.9f + physics.sparkle * 0.35f + physics.fog * 0.35f + (physics.frozen ? 0.4f : 0.0f));
+    sc.fog = juce::jlimit (0.0f, 1.0f, juce::jmax (physics.fog, physics.ghosts * 0.7f));
+    sc.iridescence = juce::jlimit (0.0f, 1.0f, 0.12f + heat * 0.55f + physics.layers * 0.35f + sLevel * 0.25f);
+    sc.squash = sSquash;
+    sc.sway = physics.currents * (std::sin (time * 0.7f) * 0.8f + 0.3f * std::sin (time * 5.3f));
+    sc.smoothK = 0.26f + 0.16f * sLow + 0.1f * sPolarity;
+
+    // Balls: core, three orbiting lobes (mids), two polarity lobes (wider), droplets (rebotes).
+    const float coreR = (0.5f + 0.2f * sLow + 0.1f * sLevel) * (1.0f - 0.18f * sDensity) * (1.0f - 0.35f * sPolarity);
+    sc.balls[0] = { coreX, coreY, 0.0f, coreR };
+    for (int i = 0; i < 3; ++i)
     {
-        const auto& p0 = points[(size_t) ((i - 1 + numPoints) % numPoints)];
-        const auto& p1 = points[(size_t) i];
-        const auto& p2 = points[(size_t) ((i + 1) % numPoints)];
-        const auto& p3 = points[(size_t) ((i + 2) % numPoints)];
-        outline.cubicTo (p1 + (p2 - p0) / 6.0f, p2 - (p3 - p1) / 6.0f, p2);
+        const float fi = (float) i;
+        const float th = time * (0.35f + 0.25f * sMid) * (1.0f + 0.3f * fi) + fi * 2.1f;
+        const float o = coreR * (0.95f + 0.35f * sMid + 0.3f * std::sin (time * 0.45f + fi * 2.3f));   // lobes split off and merge back
+        sc.balls[(size_t) (1 + i)] = { coreX + std::cos (th) * o, coreY + std::sin (th * 0.8f + fi) * o * 0.55f, std::sin (th) * o * 0.8f,
+                                      coreR * (0.42f + 0.15f * sMid + 0.08f * std::sin (time * 1.3f + fi * 1.7f)) };
     }
-    outline.closeSubPath();
+    const bool poles = sPolarity > 0.02f;
+    for (int side = 0; side < 2; ++side)
+    {
+        const float dir = side == 0 ? -1.0f : 1.0f;
+        sc.balls[(size_t) (4 + side)] = { coreX + dir * (0.3f + 1.05f * sPolarity), coreY + 0.04f * std::sin (time + dir), 0.0f,
+                                         poles ? 0.3f + 0.24f * sPolarity : 0.0f };
+    }
+    for (int i = 0; i < maxDroplets; ++i)
+    {
+        const auto& d = droplets[(size_t) i];
+        sc.balls[(size_t) (6 + i)] = { d.x, d.y, d.z, d.alive ? d.r : 0.0f };
+    }
+
+    for (size_t i = 0; i < sparks.size(); ++i)
+    {
+        const auto& s = sparks[i];
+        float power = 0.0f;
+        if (s.alive)
+        {
+            const float l = s.life / s.maxLife;
+            power = s.kind == 1 ? s.power * 4.0f * l * (1.0f - l) : s.power * juce::jmin (1.0f, l * 1.5f);
+        }
+        sc.sparks[i] = { s.x, s.y, s.z, power };
+    }
+
+    const juce::SpinLock::ScopedLockType lock (sceneLock);
+    renderScene = sc;
 }
 
 //==============================================================================
-void MatterVisualizer::paintLaws (juce::Graphics& g, juce::Rectangle<float> bounds)
+// OpenGL thread
+//==============================================================================
+void MatterVisualizer::newOpenGLContextCreated()
 {
-    const auto accent = colours::accent;
-    const auto box = outline.getBounds();
-    const auto c = box.getCentre();
-
-    // Wider: two poles of light pull the mass apart.
-    if (physics.polarity > 0.01f)
+    using namespace juce::gl;
+    auto program = std::make_unique<juce::OpenGLShaderProgram> (glContext);
+    if (program->addVertexShader (juce::OpenGLHelpers::translateVertexShaderToV3 (matter::vertexShader()))
+        && program->addFragmentShader (juce::OpenGLHelpers::translateFragmentShaderToV3 (matter::fragmentShader()))
+        && program->link())
     {
-        for (int side = -1; side <= 1; side += 2)
-        {
-            const auto pole = juce::Point<float> (c.x + (float) side * bounds.getWidth() * 0.36f, c.y);
-            const float pr = baseRadius * (0.9f + 0.5f * physics.polarity);
-            juce::ColourGradient glow (accent.brighter (0.5f).withAlpha (0.22f * physics.polarity), pole.x, pole.y,
-                                       accent.withAlpha (0.0f), pole.x + pr, pole.y, true);
-            g.setGradientFill (glow);
-            g.fillEllipse (juce::Rectangle<float> (pr * 2.0f, pr * 2.0f).withCentre (pole));
-        }
+        shader = std::move (program);
+        const float quad[] { -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f };
+        glGenBuffers (1, &vertexBuffer);
+        glBindBuffer (GL_ARRAY_BUFFER, vertexBuffer);
+        glBufferData (GL_ARRAY_BUFFER, sizeof (quad), quad, GL_STATIC_DRAW);
+        glBindBuffer (GL_ARRAY_BUFFER, 0);
     }
-
-    // Reverb: the edges evaporate into a mist that fills the chamber.
-    if (physics.fog > 0.01f)
+    else
     {
-        const float fr = baseRadius * (2.2f + 1.4f * physics.fog);
-        juce::ColourGradient mist ((physics.frozen ? juce::Colours::white : accent.brighter (0.3f)).withAlpha (0.16f * physics.fog), c.x, c.y,
-                                   accent.withAlpha (0.0f), c.x + fr, c.y, true);
-        g.setGradientFill (mist);
-        g.fillEllipse (juce::Rectangle<float> (fr * 2.4f, fr * 1.5f).withCentre (c));
-        for (int k = 0; k < 3; ++k)
-        {
-            const float s = 1.08f + 0.12f * (float) k * physics.fog;
-            g.setColour (accent.brighter (0.6f).withAlpha (0.10f * physics.fog));
-            g.strokePath (outline, juce::PathStrokeType (6.0f + 6.0f * (float) k), juce::AffineTransform::scale (s, s, c.x, c.y));
-        }
-    }
-
-    // Delay: ghost silhouettes peel off the mass and drift away, fading like echoes.
-    if (physics.ghosts > 0.01f)
-    {
-        for (int k = 0; k < 3; ++k)
-        {
-            const float ph = std::fmod (std::abs (time) * 0.35f + (float) k / 3.0f, 1.0f);
-            const float dir = k % 2 == 0 ? 1.0f : -1.0f;
-            const auto tf = juce::AffineTransform::scale (1.0f + 0.25f * ph, 1.0f + 0.25f * ph, c.x, c.y)
-                                .translated (dir * ph * baseRadius * 1.6f, -ph * baseRadius * 0.3f);
-            g.setColour (accent.brighter (0.4f).withAlpha (0.20f * physics.ghosts * (1.0f - ph)));
-            g.fillPath (outline, tf);
-            g.setColour (accent.brighter (0.9f).withAlpha (0.25f * physics.ghosts * (1.0f - ph)));
-            g.strokePath (outline, juce::PathStrokeType (1.0f), tf);
-        }
+        DBG ("Matter Chamber shader: " << program->getLastError());
+        gpuFailed = true;
     }
 }
 
+void MatterVisualizer::renderOpenGL()
+{
+    using namespace juce::gl;
+    const float scale = (float) glContext.getRenderingScale();
+    const int w = juce::roundToInt (scale * (float) getWidth()), h = juce::roundToInt (scale * (float) getHeight());
+    glViewport (0, 0, w, h);
+    juce::OpenGLHelpers::clear (juce::Colour (0xff050508));
+    if (shader == nullptr || w <= 0 || h <= 0) return;
+
+    matter::Scene sc;
+    {
+        const juce::SpinLock::ScopedLockType lock (sceneLock);
+        sc = renderScene;
+    }
+
+    shader->use();
+    const auto id = shader->getProgramID();
+    glUniform2f (glGetUniformLocation (id, "uRes"), (GLfloat) w, (GLfloat) h);
+    glUniform1f (glGetUniformLocation (id, "uTime"), sc.time);
+    glUniform3f (glGetUniformLocation (id, "uAccent"), sc.accent[0], sc.accent[1], sc.accent[2]);
+    glUniform4f (glGetUniformLocation (id, "uBands"), sc.low, sc.mid, sc.high, sc.level);
+    glUniform4f (glGetUniformLocation (id, "uLook"), sc.heat, sc.fold, sc.crystal, sc.frost);
+    glUniform4f (glGetUniformLocation (id, "uAir"), sc.fog, sc.iridescence, sc.squash, sc.sway);
+    glUniform1f (glGetUniformLocation (id, "uK"), sc.smoothK);
+    glUniform4fv (glGetUniformLocation (id, "uBalls"), matter::numBalls, sc.balls[0].data());
+    glUniform4fv (glGetUniformLocation (id, "uSparks"), matter::numSparks, sc.sparks[0].data());
+
+    const auto position = glGetAttribLocation (id, "position");
+    glBindBuffer (GL_ARRAY_BUFFER, vertexBuffer);
+    if (position >= 0)
+    {
+        glEnableVertexAttribArray ((GLuint) position);
+        glVertexAttribPointer ((GLuint) position, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+        glDrawArrays (GL_TRIANGLE_STRIP, 0, 4);
+        glDisableVertexAttribArray ((GLuint) position);
+    }
+    glBindBuffer (GL_ARRAY_BUFFER, 0);
+
+    if (! gpuRunning.exchange (true))
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MatterVisualizer> (this)]
+        {
+            if (safe != nullptr) safe->repaint();
+        });
+}
+
+void MatterVisualizer::openGLContextClosing()
+{
+    using namespace juce::gl;
+    shader.reset();
+    if (vertexBuffer != 0) glDeleteBuffers (1, &vertexBuffer);
+    vertexBuffer = 0;
+    gpuRunning = false;
+}
+
+//==============================================================================
 void MatterVisualizer::paint (juce::Graphics& g)
 {
-    const auto bounds = getLocalBounds().toFloat().reduced (1.0f);
-    const float corner = 18.0f;
+    const auto bounds = getLocalBounds().toFloat();
+
+    if (! gpuRunning.load())
+    {
+        // CPU raymarch of the same scene: full resolution for snapshots, reduced on screen.
+        const bool offscreen = ! isShowing();
+        const float res = offscreen ? (float) g.getInternalContext().getPhysicalPixelScaleFactor() : 0.34f;
+        const int w = juce::jmax (8, juce::roundToInt ((float) getWidth() * res));
+        const int h = juce::jmax (8, juce::roundToInt ((float) getHeight() * res));
+        if (cpuImage.getWidth() != w || cpuImage.getHeight() != h)
+            cpuImage = juce::Image (juce::Image::RGB, w, h, false);
+        matter::renderCpu (scene, cpuImage);
+
+        juce::Graphics::ScopedSaveState save (g);
+        juce::Path clip;
+        clip.addRoundedRectangle (bounds, corner);
+        g.reduceClipRegion (clip);
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (cpuImage, bounds);
+    }
+
+    paintOverlay (g);
+}
+
+void MatterVisualizer::paintOverlay (juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds().toFloat();
+    const auto inner = bounds.reduced (1.0f);
     const auto accent = colours::accent;
 
-    // The chamber: always dark, whatever the skin, tinted by the accent.
-    const auto deep = juce::Colour (0xff0c0d12).interpolatedWith (accent, 0.05f);
-    const auto lift = juce::Colour (0xff181a22).interpolatedWith (accent, 0.08f);
-    g.setGradientFill (juce::ColourGradient (deep, bounds.getCentreX(), bounds.getY(), lift, bounds.getCentreX(), bounds.getBottom(), false));
-    g.fillRoundedRectangle (bounds, corner);
-
+    // Round the corners of the GPU surface into the raised panel.
     {
-    juce::Graphics::ScopedSaveState clipState (g);
-    juce::Path chamber;
-    chamber.addRoundedRectangle (bounds, corner);
-    g.reduceClipRegion (chamber);
-
-    // Atmosphere: a soft glow that breathes with the level.
-    {
-        const float glowR = baseRadius * (2.4f + 1.2f * sLevel);
-        juce::ColourGradient glow (accent.withAlpha (0.10f + 0.22f * sLevel), centre.x, centre.y,
-                                   accent.withAlpha (0.0f), centre.x + glowR, centre.y, true);
-        g.setGradientFill (glow);
-        g.fillEllipse (juce::Rectangle<float> (glowR * 2.0f, glowR * 2.0f).withCentre (centre));
-    }
-
-    // Reflection on the chamber floor.
-    {
-        const auto floorC = juce::Point<float> (centre.x, bounds.getBottom() - bounds.getHeight() * 0.12f);
-        const float w = baseRadius * (1.6f + 0.6f * sLow);
-        juce::ColourGradient pool (accent.withAlpha (0.10f + 0.12f * sLow), floorC.x, floorC.y,
-                                   accent.withAlpha (0.0f), floorC.x + w, floorC.y, true);
-        g.setGradientFill (pool);
-        g.fillEllipse (juce::Rectangle<float> (w * 2.0f, w * 0.34f).withCentre (floorC));
-    }
-
-    paintLaws (g, bounds);
-
-    // The mass.
-    const auto box = outline.getBounds();
-    {
-        const auto hot = accent.brighter (0.75f).interpolatedWith (juce::Colour (0xffffa25c), physics.heat * 0.45f);
-        juce::ColourGradient body (hot.withAlpha (0.96f), box.getX() + box.getWidth() * 0.38f, box.getY() + box.getHeight() * 0.32f,
-                                   accent.darker (0.55f).withAlpha (0.92f), box.getRight(), box.getBottom(), true);
-        body.addColour (0.55, accent.withAlpha (0.9f));
-        g.setGradientFill (body);
-        g.fillPath (outline);
-    }
-
-    // Viscous core: heavier and darker with the lows.
-    {
-        const float cw = box.getWidth() * (0.42f + 0.12f * sLow), ch = box.getHeight() * (0.30f + 0.10f * sLow);
-        const auto cc = juce::Point<float> (box.getCentreX(), box.getCentreY() + box.getHeight() * (0.10f + 0.06f * sLow));
-        juce::ColourGradient core (accent.darker (0.9f).withAlpha (0.10f + 0.25f * sLow), cc.x, cc.y,
-                                   accent.darker (0.9f).withAlpha (0.0f), cc.x + cw * 0.5f, cc.y, true);
-        g.setGradientFill (core);
-        g.fillEllipse (juce::Rectangle<float> (cw, ch).withCentre (cc));
-    }
-
-    // Surface: a bright rim (tension) and a glossy highlight.
-    g.setColour (accent.brighter (0.9f).withAlpha (0.35f + 0.4f * sMid));
-    g.strokePath (outline, juce::PathStrokeType (1.1f + 0.8f * sMid));
-    {
-        const auto hl = juce::Rectangle<float> (box.getWidth() * 0.30f, box.getHeight() * 0.14f)
-                            .withCentre ({ box.getX() + box.getWidth() * 0.38f, box.getY() + box.getHeight() * 0.22f });
-        juce::ColourGradient gloss (juce::Colours::white.withAlpha (0.28f), hl.getCentreX(), hl.getCentreY(),
-                                    juce::Colours::white.withAlpha (0.0f), hl.getRight(), hl.getCentreY(), true);
-        g.setGradientFill (gloss);
-        g.fillEllipse (hl);
-    }
-
-    // Dust and sparks.
-    const auto spark = accent.brighter (1.0f);
-    for (auto& p : particles)
-    {
-        if (! p.alive) continue;
-        const float life = p.life / p.maxLife;
-        const float alpha = juce::jlimit (0.0f, 1.0f, life * (2.0f - life)) * 0.9f;
-        g.setColour (spark.withAlpha (alpha * 0.22f));
-        g.fillEllipse (juce::Rectangle<float> (p.size * 4.0f, p.size * 4.0f).withCentre (p.pos));
-        g.setColour (spark.withAlpha (alpha));
-        g.fillEllipse (juce::Rectangle<float> (p.size, p.size).withCentre (p.pos));
-    }
-
-    // Layers (enhancer): core, outline and halo separate into three skins.
-    if (physics.layers > 0.01f)
-    {
-        const auto c = box.getCentre();
-        for (int k = 1; k <= 2; ++k)
-        {
-            const float s = 1.0f + (0.07f + 0.05f * sMid) * (float) k * physics.layers;
-            g.setColour (accent.brighter (0.8f).withAlpha (0.28f * physics.layers / (float) k));
-            g.strokePath (outline, juce::PathStrokeType (1.0f), juce::AffineTransform::scale (s, s, c.x, c.y));
-        }
-        g.setColour (juce::Colours::white.withAlpha (0.10f * physics.layers));
-        g.fillPath (outline, juce::AffineTransform::scale (0.62f, 0.62f, c.x, c.y - box.getHeight() * 0.05f));
-    }
-
-    // Sparkless: luminous grains orbiting the mass, twinkling as the engine fires them.
-    if (physics.sparkle > 0.01f)
-    {
-        const int count = 6 + (int) (physics.sparkle * 30.0f);
-        for (int k = 0; k < count; ++k)
-        {
-            const float fk = (float) k;
-            const float ang = fk * 2.399963f + time * (0.25f + 0.05f * (float) (k % 5)) * (k % 2 == 0 ? 1.0f : -1.0f);
-            const float dist = baseRadius * (1.25f + 0.65f * (0.5f + 0.5f * noise3 (fk * 1.7f, time * 0.3f, 2.0f)));
-            const auto pos = juce::Point<float> (box.getCentreX() + std::cos (ang) * dist * 1.3f, box.getCentreY() + std::sin (ang) * dist * 0.8f);
-            const float tw = juce::jmax (0.0f, noise3 (fk * 3.1f, time * 3.0f, 5.0f));
-            const float sz = 1.2f + 2.4f * tw;
-            g.setColour (spark.withAlpha (0.18f * physics.sparkle * (0.4f + tw)));
-            g.fillEllipse (juce::Rectangle<float> (sz * 5.0f, sz * 5.0f).withCentre (pos));
-            g.setColour (juce::Colours::white.withAlpha (juce::jmin (1.0f, 0.3f + tw) * physics.sparkle));
-            g.fillEllipse (juce::Rectangle<float> (sz, sz).withCentre (pos));
-        }
-    }
-
-    // Dust (tape noise): specks suspended in the chamber, drifting slowly.
-    if (physics.dust > 0.01f)
-    {
-        const int count = 8 + (int) (physics.dust * 34.0f);
-        for (int k = 0; k < count; ++k)
-        {
-            const float fk = (float) k;
-            const float x = bounds.getX() + bounds.getWidth() * (0.5f + 0.5f * noise3 (fk * 0.73f, time * 0.04f, 11.0f) * 1.6f);
-            const float y = bounds.getY() + bounds.getHeight() * (0.5f + 0.5f * noise3 (fk * 0.91f, time * 0.05f, 23.0f) * 1.6f);
-            g.setColour (juce::Colours::white.withAlpha (0.07f + 0.18f * physics.dust * (0.5f + 0.5f * noise3 (fk, time * 2.0f, 4.0f))));
-            g.fillRect (juce::Rectangle<float> (1.4f, 1.4f).withCentre ({ x, y }));
-        }
-    }
-
-    // Frozen reverb: the mist crystallises into facets across the mass.
-    if (physics.frozen)
-    {
-        juce::Path facets;
-        for (int i = 0; i < numPoints; i += 4)
-        {
-            facets.startNewSubPath (points[(size_t) i]);
-            facets.lineTo (points[(size_t) ((i + numPoints / 2 - 3) % numPoints)]);
-        }
-        g.setColour (juce::Colours::white.withAlpha (0.22f));
-        g.strokePath (facets, juce::PathStrokeType (0.8f));
-    }
-
-    // Rebotes droplets.
-    for (auto& d : droplets)
-    {
-        if (! d.alive) continue;
-        const float alpha = juce::jlimit (0.0f, 1.0f, d.life);
-        const auto rect = juce::Rectangle<float> (d.radius * 2.0f, d.radius * 2.0f).withCentre (d.pos);
-        juce::ColourGradient drop (accent.brighter (0.9f).withAlpha (alpha), rect.getX() + rect.getWidth() * 0.35f, rect.getY() + rect.getHeight() * 0.3f,
-                                   accent.darker (0.3f).withAlpha (alpha * 0.9f), rect.getRight(), rect.getBottom(), true);
-        g.setGradientFill (drop);
-        g.fillEllipse (rect);
+        juce::Path outside;
+        outside.addRectangle (bounds);
+        outside.addRoundedRectangle (inner, corner);
+        outside.setUsingNonZeroWinding (false);
+        g.setColour (colours::face);
+        g.fillPath (outside);
     }
 
     // Inner shadow: the chamber is sunk into the panel.
     {
+        juce::Graphics::ScopedSaveState save (g);
+        juce::Path chamber;
+        chamber.addRoundedRectangle (inner, corner);
+        g.reduceClipRegion (chamber);
         juce::Path frame;
-        frame.addRectangle (bounds.expanded (40.0f));
-        frame.addRoundedRectangle (bounds, corner);
+        frame.addRectangle (inner.expanded (40.0f));
+        frame.addRoundedRectangle (inner, corner);
         frame.setUsingNonZeroWinding (false);
-        juce::DropShadow (juce::Colours::black.withAlpha (0.85f), 22, { 0, 6 }).drawForPath (g, frame);
-        juce::DropShadow (accent.withAlpha (0.10f), 10, { 0, -2 }).drawForPath (g, frame);
-    }
+        juce::DropShadow (juce::Colours::black.withAlpha (0.8f), 20, { 0, 6 }).drawForPath (g, frame);
 
-    // Caption: the chamber and, in detail view, the law of the focused group.
-    {
-        auto text = bounds.reduced (18.0f, 14.0f);
+        // Caption: the chamber and, in detail view, the law of the focused group.
+        auto text = inner.reduced (18.0f, 14.0f);
         auto line = text.removeFromTop (16.0f);
         auto* lnf = dynamic_cast<CustomLookAndFeel*> (&getLookAndFeel());
         const auto font = lnf != nullptr ? lnf->font (11.5f, CustomLookAndFeel::Weight::Regular) : juce::Font (juce::FontOptions (11.5f));
@@ -469,11 +454,9 @@ void MatterVisualizer::paint (juce::Graphics& g)
         }
     }
 
-    }
-
     // 1 px rim lit by the accent.
     g.setColour (accent.withAlpha (0.45f));
-    g.drawRoundedRectangle (bounds.reduced (0.5f), corner, 1.0f);
+    g.drawRoundedRectangle (inner.reduced (0.5f), corner, 1.0f);
 }
 
 } // namespace md::ui

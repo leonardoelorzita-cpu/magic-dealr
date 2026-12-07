@@ -1,29 +1,34 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_opengl/juce_opengl.h>
+#include "MatterScene.h"
 #include <array>
 #include <functional>
 
 namespace md::ui
 {
 
-/** "La Cámara de Materia": one unified visualizer. A dark, sunken neumorphic chamber where a mass of
-    sound-matter floats and changes state with the audio:
-      - lows  = viscosity and weight (slow, dense deformation of the core, the mass sags),
-      - mids  = surface tension (elastic ripples, folds and crests on the outline),
-      - highs = volatility (fast edge vibration that sublimates into dust rising from the surface).
+/** "La Cámara de Materia": one unified visualizer. A dark containment chamber where a mass of liquid
+    obsidian / iridescent glass / ferrofluid floats and changes state with the audio:
+      - lows  = radius and inertia of the core (slow, heavy fusion),
+      - mids  = organic waves across the surface,
+      - highs = fine vibration of the edges and bright micro-droplets that break off.
+    Every running effect bends one physical law (see Physics).
 
-    The editor fills Physics from the running modules, so each group changes its physical law
-    (see the comments on each field): the mass shows the real chain.
-
-    Cheap by design: a 44-point smoothed closed Path, a few gradient layers and a fixed pool of 64
-    particles, driven by a VBlankAttachment (~60 fps). Nothing is allocated per frame. */
-class MatterVisualizer : public juce::Component
+    Rendering: a GLSL fragment shader raymarches a 3D signed distance field of up to 10 metaballs
+    joined with a smooth minimum (MatterScene). OpenGL is attached to this component only, so the
+    neumorphic UI around it is untouched; the GPU does the work, never the audio thread.
+    The physics (ball positions, droplets, sparks) runs on the message thread at the display rate.
+    Without OpenGL (snapshot tool, or a machine where the shader cannot run) the same scene is
+    raymarched on the CPU at a lower resolution. */
+class MatterVisualizer : public juce::Component,
+                         private juce::OpenGLRenderer
 {
 public:
     struct Inputs { float low = 0.0f, mid = 0.0f, high = 0.0f, level = 0.0f; };
 
-    /** Laws of the chamber. All 0 = neutral. Filled from the modules' state by the editor in phases 2-5. */
+    /** Laws of the chamber. All 0 = neutral. Filled from the running modules by the editor. */
     struct Physics
     {
         // Movement
@@ -38,10 +43,10 @@ public:
         int heatMode = 0;         // 0 tube/tape, 1 fold (sharp crests), 2 bit (crystal blocks)
         float currents = 0.0f;    // tape wow/flutter: sways the mass
         float dust = 0.0f;        // tape noise: suspended specks
-        float layers = 0.0f;      // enhancer: core / outline / halo separation
+        float layers = 0.0f;      // enhancer: thin-film iridescence
         // Space
         float sparkle = 0.0f;     // sparkless: luminous grains
-        float ghosts = 0.0f;      // delay: ghost silhouettes drifting away
+        float ghosts = 0.0f;      // delay: halo and reflections drifting away
         float fog = 0.0f;         // reverb: edges dissolve into mist
         bool frozen = false;      // reverb freeze: the mist crystallises
         // Output
@@ -60,43 +65,58 @@ public:
     /** Advances the simulation by `seconds` without a display (snapshot tool / tests). */
     void advance (double seconds, int steps = 30);
 
+    /** True once the GPU shader is drawing the chamber. */
+    bool isUsingGpu() const noexcept { return gpuRunning.load(); }
+
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
+    // OpenGL thread
+    void newOpenGLContextCreated() override;
+    void renderOpenGL() override;
+    void openGLContextClosing() override;
+
     void tick (double now);
     void step (float dt);
-    void buildOutline();
-    void spawnParticle (const juce::Point<float>& at, float upward);
-
-    struct Particle { juce::Point<float> pos, vel; float life = 0.0f, maxLife = 1.0f, size = 1.0f; bool alive = false; };
-    struct Droplet { juce::Point<float> pos, vel; float radius = 4.0f, life = 0.0f; bool alive = false; };
+    void buildScene();
     void spawnDroplet();
-    void paintLaws (juce::Graphics&, juce::Rectangle<float> bounds);
+    void spawnSpark (int kind);
+    void paintOverlay (juce::Graphics&);
 
-    static constexpr int numPoints = 44;
-    static constexpr int maxParticles = 64;
+    struct Ball { float x = 0.0f, y = 0.0f, z = 0.0f, vx = 0.0f, vy = 0.0f, vz = 0.0f, r = 0.0f, life = 0.0f; bool alive = false; };
+    struct Spark { float x = 0.0f, y = 0.0f, z = 0.0f, vx = 0.0f, vy = 0.0f, vz = 0.0f, life = 0.0f, maxLife = 1.0f, power = 1.0f; int kind = 0; bool alive = false; };
+
+    static constexpr int maxDroplets = 4;
 
     std::unique_ptr<juce::VBlankAttachment> vblank;
     double lastTime = -1.0;
-    float time = 0.0f;
+    float time = 0.0f, flowRate = 1.0f;
     float sLow = 0.0f, sMid = 0.0f, sHigh = 0.0f, sLevel = 0.0f;
-    float spawnAccumulator = 0.0f;
-
-    std::array<juce::Point<float>, numPoints> points;
-    std::array<Particle, maxParticles> particles;
-    static constexpr int maxDroplets = 14;
-    std::array<Droplet, maxDroplets> droplets;
+    float sPan = 0.0f, sSquash = 0.0f, sPolarity = 0.0f, sDensity = 0.0f;
+    float coreX = 0.0f, coreY = 0.0f, coreVX = 0.0f, coreVY = 0.0f;
+    float sparkAccumulator = 0.0f, dustAccumulator = 0.0f;
     int lastHits = -1;
-    float flowTime = 0.0f, sway = 0.0f, sPan = 0.0f, sSquash = 0.0f;
-    juce::Path outline;
-    juce::Point<float> centre;
-    float baseRadius = 40.0f;
+    std::array<Ball, maxDroplets> droplets;
+    std::array<Spark, matter::numSparks> sparks;
+    matter::Scene scene;
 
     Physics physics;
     int focusGroup = -1;
     juce::String focusName;
     juce::Random random { 7 };
+
+    // GPU
+    juce::OpenGLContext glContext;
+    std::unique_ptr<juce::OpenGLShaderProgram> shader;
+    juce::uint32 vertexBuffer = 0;
+    juce::SpinLock sceneLock;
+    matter::Scene renderScene;          // copy read by the GL thread
+    std::atomic<bool> gpuRunning { false }, gpuFailed { false };
+
+    // CPU fallback
+    juce::Image cpuImage;
+    int cpuFrame = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MatterVisualizer)
 };

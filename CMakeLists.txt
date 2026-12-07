@@ -79,6 +79,7 @@ set(MAGIC_DEALR_PLUGIN_SOURCES
     Source/ui/Widgets.cpp
     Source/ui/ChainStrip.cpp
     Source/ui/MatterVisualizer.cpp
+    Source/ui/MatterScene.cpp
     Source/ui/Panels.cpp)
 
 if(MAGIC_DEALR_BUILD_PLUGIN)
@@ -115,6 +116,7 @@ target_link_libraries(MagicDealr
         juce::juce_audio_utils
         juce::juce_audio_processors
         juce::juce_dsp
+        juce::juce_opengl
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
@@ -132,7 +134,7 @@ if(MAGIC_DEALR_BUILD_TESTS)
     target_compile_definitions(MagicDealrTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
     target_compile_definitions(MagicDealrTests PRIVATE JucePlugin_Name="Magic Dealr" JucePlugin_VersionString="0.1.0")
     target_link_libraries(MagicDealrTests
-        PRIVATE MagicDealrData signalsmith-stretch juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
+        PRIVATE MagicDealrData signalsmith-stretch juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_opengl
         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
     add_test(NAME Dsp COMMAND MagicDealrTests)
 endif()
@@ -149,6 +151,6 @@ if(MAGIC_DEALR_BUILD_TOOLS)
         JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 MAGIC_DEALR_SNAPSHOT_TOOL=1
         JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="Magic Dealr" JucePlugin_VersionString="0.1.0")
     target_link_libraries(MagicDealrSnapshot
-        PRIVATE MagicDealrData signalsmith-stretch juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
+        PRIVATE MagicDealrData signalsmith-stretch juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_opengl
         PUBLIC juce::juce_recommended_config_flags)
 endif()

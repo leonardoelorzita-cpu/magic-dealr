@@ -54,7 +54,21 @@ int main (int argc, char** argv)
     if (argValue ("--select").isNotEmpty()) editor->selectModule ((md::ModuleId) argValue ("--select").getIntValue());
     editor->refreshAll();
     if (args.contains ("--more")) editor->getModulePanel().setMorePage (true);
-    editor->getChamber().advance (2.5, 150);
+    // Keep the audio running while the chamber's physics moves, so droplets and sparks are caught mid-flight.
+    for (int k = 0; k < 50; ++k)
+    {
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < 512; ++i)
+            {
+                const double t = ((60 + k) * 512 + i) / 48000.0;
+                buf.setSample (ch, i, quiet ? 0.0f : (float) (0.4 * std::sin (juce::MathConstants<double>::twoPi * 55.0 * t) * std::exp (-std::fmod (t, 0.25) * 6.0)
+                                                             + 0.18 * std::sin (juce::MathConstants<double>::twoPi * 440.0 * t)
+                                                             + 0.08 * (rnd.nextFloat() * 2.0f - 1.0f)));
+            }
+        proc.processBlock (buf, midi);
+        editor->updatePhysics();
+        editor->getChamber().advance (0.05, 3);
+    }
 
     auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
     out.deleteFile();

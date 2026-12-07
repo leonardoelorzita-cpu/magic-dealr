@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "dsp/FxChain.h"
 #include "dsp/Analysis.h"
+#include "ui/MatterScene.h"
 #include <iostream>
 
 using namespace md;
@@ -434,6 +435,20 @@ static void testEffects()
     }
 }
 
+static void testChamber()
+{
+    section ("matter chamber (cpu raymarch)");
+    md::ui::matter::Scene scene;
+    scene.balls[0] = { 0.0f, 0.0f, 0.0f, 0.6f };
+    juce::Image img (juce::Image::RGB, 96, 48, true);
+    md::ui::matter::renderCpu (scene, img);
+    auto bright = [&img] (int x, int y) { return img.getPixelAt (x, y).getPerceivedBrightness(); };
+    float maxCentre = 0.0f;
+    for (int y = 14; y < 34; ++y) for (int x = 34; x < 62; ++x) maxCentre = juce::jmax (maxCentre, bright (x, y));
+    expect (maxCentre > 0.5f, "the mass catches bright highlights (" + juce::String (maxCentre, 3) + ")");
+    expect (bright (1, 1) < 0.08f, "the chamber background stays near black (" + juce::String (bright (1, 1), 3) + ")");
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -443,6 +458,7 @@ int main()
     testLimiterAndBands();
     testProcessor();
     testEffects();
+    testChamber();
     std::cout << checks - failures << " / " << checks << " checks passed" << std::endl;
     return failures == 0 ? 0 : 1;
 }
