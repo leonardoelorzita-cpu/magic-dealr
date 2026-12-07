@@ -1,0 +1,88 @@
+name: Build Magic Dealr
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  release:
+    types: [ published ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BUILD_TYPE: Release
+  JUCE_TAG: 8.0.15
+
+jobs:
+  windows:
+    name: Windows (VST3 + Standalone)
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Cache JUCE download
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: juce-${{ env.JUCE_TAG }}-windows-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: juce-${{ env.JUCE_TAG }}-windows-
+
+      - name: Configure (CMake, Visual Studio x64)
+        run: cmake -S . -B build -A x64 "-DMAGIC_DEALR_JUCE_TAG=${{ env.JUCE_TAG }}" -DMAGIC_DEALR_BUILD_TESTS=ON
+
+      - name: Build VST3, Standalone and tests
+        run: cmake --build build --config ${{ env.BUILD_TYPE }} --parallel --target MagicDealr_VST3 MagicDealr_Standalone MagicDealrTests
+
+      - name: Run DSP tests
+        run: ctest --test-dir build -C ${{ env.BUILD_TYPE }} --output-on-failure
+
+      - name: Validate VST3 with pluginval
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pluginval.zip
+          Expand-Archive pluginval.zip -DestinationPath pluginval -Force
+          & .\pluginval\pluginval.exe --strictness-level 5 --skip-gui-tests --validate-in-process --timeout-ms 300000 --validate "build\MagicDealr_artefacts\${{ env.BUILD_TYPE }}\VST3\Magic Dealr.vst3"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $art = "build\MagicDealr_artefacts\${{ env.BUILD_TYPE }}"
+          New-Item -ItemType Directory -Force -Path dist\vst3, dist\standalone | Out-Null
+          Copy-Item -Recurse "$art\VST3\Magic Dealr.vst3" "dist\vst3\"
+          Copy-Item "$art\Standalone\Magic Dealr.exe" "dist\standalone\"
+          Copy-Item README.md dist\
+          Compress-Archive -Path "dist\vst3\Magic Dealr.vst3", README.md -DestinationPath "dist\MagicDealr-Windows-VST3.zip" -Force
+          Compress-Archive -Path "dist\standalone\Magic Dealr.exe" -DestinationPath "dist\MagicDealr-Windows-Standalone.zip" -Force
+
+      - name: Upload VST3 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MagicDealr-Windows-VST3
+          path: dist/vst3/
+          if-no-files-found: error
+
+      - name: Upload Standalone artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MagicDealr-Windows-Standalone
+          path: dist/standalone/
+          if-no-files-found: error
+
+      - name: Attach binaries to the GitHub release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/MagicDealr-Windows-VST3.zip
+            dist/MagicDealr-Windows-Standalone.zip

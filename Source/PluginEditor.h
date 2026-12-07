@@ -1,0 +1,94 @@
+#pragma once
+
+#include "PluginProcessor.h"
+#include "ui/CustomLookAndFeel.h"
+#include "ui/Widgets.h"
+#include "ui/ChainStrip.h"
+#include "ui/MatterVisualizer.h"
+#include "ui/Panels.h"
+
+/** Magic Dealr editor - "w Dealr" neumorphic layout in three bands:
+    top bar (brand menu, presets, dice, A/B, undo, mark), the ten effect cards (drag to reorder),
+    the centre band (Matter Chamber + the selected effect) and the macro bar (4 macros, input / mix / output). */
+class MagicDealrAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                       public juce::ChangeListener,
+                                       private juce::Timer
+{
+public:
+    static constexpr int baseWidth = 1100, baseHeight = 680;
+
+    explicit MagicDealrAudioProcessorEditor (MagicDealrAudioProcessor&);
+    ~MagicDealrAudioProcessorEditor() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    void selectModule (md::ModuleId id);
+    md::ui::MatterVisualizer& getChamber() noexcept { return chamber; }   // snapshot tool
+    void refreshAll();                                                   // snapshot tool
+
+private:
+    struct Panel { juce::Rectangle<int> bounds; juce::String title; };
+
+    /** Holds every widget at the base size; the editor scales it with a transform. */
+    class Surface : public juce::Component
+    {
+    public:
+        explicit Surface (MagicDealrAudioProcessorEditor& o) : owner (o) { setOpaque (true); }
+        void paint (juce::Graphics&) override;
+        void invalidate() { cache = {}; repaint(); }
+    private:
+        MagicDealrAudioProcessorEditor& owner;
+        juce::Image cache;
+        float cacheScale = 0.0f;
+    };
+
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void timerCallback() override;
+
+    void layout();
+    void drawBackground (juce::Graphics& g);
+    void showBrandMenu();
+    void showPresetMenu();
+    void showSaveDialog();
+    void applySkinChange();
+    void refreshPresetName();
+    void refreshABButtons();
+
+    MagicDealrAudioProcessor& processor;
+    juce::AudioProcessorValueTreeState& state;
+    md::ui::CustomLookAndFeel lnf;
+    juce::TooltipWindow tooltips { this, 600 };
+
+    Surface surface { *this };
+    std::vector<Panel> panels;
+    juce::Rectangle<int> brandArea, markArea;
+
+    // Top bar
+    md::ui::HotspotButton brandMenu;
+    md::ui::PillButton savePreset { "save", "save your own preset" };
+    md::ui::FlatTextButton presetName;
+    md::ui::PillButton prevPreset { "<", "previous preset" }, nextPreset { ">", "next preset" };
+    md::ui::PillButton dice { "dice", "a new variation of the effects that are on (right-click a card to lock it)" };
+    md::ui::PillButton abA { "A", "compare: setting A" }, abB { "B", "compare: setting B" };
+    md::ui::PillButton undoBtn { "undo", "undo the last change" }, redoBtn { "redo", "redo" };
+
+    // Cards and centre band
+    md::ui::ChainStrip strip;
+    md::ui::MatterVisualizer chamber;
+    md::ui::ModulePanel modulePanel;
+
+    // Macro bar
+    md::ui::Knob macroColor, macroSpace, macroMotion, macroChaos;
+    md::ui::Knob inputKnob, mixKnob, outputKnob;
+    md::ui::PillButton limiterBtn { "limit", "safety limiter at -0.3 dB: keeps feedback and random peaks from clipping" };
+    md::ui::LevelMeter meter;
+
+    std::unique_ptr<juce::ComponentBoundsConstrainer> constrainer;
+    std::unique_ptr<juce::AlertWindow> saveWindow;
+    std::array<int, md::numModules> shownOrder {};
+    int lastPresetIndex = -2;
+    int pendingUndoTicks = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MagicDealrAudioProcessorEditor)
+};

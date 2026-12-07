@@ -1,0 +1,58 @@
+# --- Build output ---
+build/
+build-*/
+cmake-build-*/
+out/
+_deps/
+Builds/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+compile_commands.json
+
+# --- Compiled binaries ---
+*.vst3/
+*.vst3
+*.component/
+*.app/
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.lib
+*.o
+*.obj
+*.pdb
+*.ilk
+*.exp
+
+# --- IDE / editor caches ---
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.sln.docstates
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+.cache/
+.clangd/
+
+# --- JUCE ---
+JuceLibraryCode/
+*.jucer.bak
+
+# --- Temporary MIDI exports / renders ---
+*.mid
+*.midi
+snapshot*.png
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+desktop.ini

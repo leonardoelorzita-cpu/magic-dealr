@@ -1,0 +1,12 @@
+{
+  "comment": "Factory presets. params: any parameter id -> value (bools as 0/1, percents as 0..1). order: chain order by module id (0 rebotes, 1 breaker, 2 pitch, 3 saturation, 4 tape+noise, 5 enhancer, 6 sparkless, 7 delay, 8 reverb, 9 wider). The full library (about 60 presets) arrives in phase 6.",
+  "presets": [
+    { "name": "Init", "category": "Basics", "order": "0,1,2,3,4,5,6,7,8,9", "params": {} },
+    { "name": "Warm Color", "category": "Vocals", "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": { "sat_on": 1, "sat_amount": 0.35, "tap_on": 1, "tap_amount": 0.25, "enh_on": 1, "enh_amount": 0.4, "wid_on": 1, "wid_amount": 0.3 } },
+    { "name": "Big Space", "category": "Melodies", "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": { "spk_on": 1, "spk_amount": 0.3, "dly_on": 1, "dly_amount": 0.35, "dly_mix": 0.5, "rev_on": 1, "rev_amount": 0.6, "rev_mix": 0.45, "wid_on": 1, "wid_amount": 0.5 } },
+    { "name": "Bouncing Cloud", "category": "Glitch", "order": "0,8,1,2,3,4,5,6,7,9",
+      "params": { "rbt_on": 1, "rbt_amount": 0.55, "rev_on": 1, "rev_amount": 0.5, "rev_mix": 0.4, "macro_chaos": 0.3 } }
+  ]
+}

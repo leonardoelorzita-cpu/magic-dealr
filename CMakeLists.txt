@@ -1,0 +1,138 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(MagicDealr VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# Statically link the MSVC runtime so the .vst3 runs on machines without the VC++ redistributable.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+if(APPLE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum macOS version")
+endif()
+
+option(MAGIC_DEALR_COPY_PLUGIN "Copy the VST3 to the system plug-in folder after building" OFF)
+option(MAGIC_DEALR_BUILD_PLUGIN "Build the VST3 / Standalone plug-in" ON)
+option(MAGIC_DEALR_BUILD_TESTS "Build the DSP test runner" ON)
+option(MAGIC_DEALR_BUILD_TOOLS "Build developer tools (UI snapshot renderer)" OFF)
+
+set(MAGIC_DEALR_JUCE_TAG "8.0.15" CACHE STRING "JUCE git tag to fetch")
+
+# ---------------------------------------------------------------------------
+# JUCE: use a local checkout if JUCE_DIR is given, otherwise fetch it.
+# ---------------------------------------------------------------------------
+if(DEFINED JUCE_DIR AND EXISTS "${JUCE_DIR}/CMakeLists.txt")
+    add_subdirectory("${JUCE_DIR}" "${CMAKE_BINARY_DIR}/JUCE")
+else()
+    include(FetchContent)
+    FetchContent_Declare(JUCE
+        GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+        GIT_TAG        ${MAGIC_DEALR_JUCE_TAG}
+        GIT_SHALLOW    TRUE
+        GIT_PROGRESS   TRUE)
+    FetchContent_MakeAvailable(JUCE)
+endif()
+
+# ---------------------------------------------------------------------------
+# Embedded data: presets, macro map and fonts.
+# ---------------------------------------------------------------------------
+juce_add_binary_data(MagicDealrData
+    HEADER_NAME MagicDealrData.h
+    NAMESPACE MagicDealrData
+    SOURCES
+        Resources/data/presets.json
+        Resources/data/macros.json
+        Resources/fonts/Poppins-Light.ttf
+        Resources/fonts/Poppins-Regular.ttf
+        Resources/fonts/Poppins-Medium.ttf)
+
+# ---------------------------------------------------------------------------
+# The plug-in
+# ---------------------------------------------------------------------------
+set(MAGIC_DEALR_DSP_SOURCES
+    Source/dsp/Modules.cpp
+    Source/dsp/FxChain.cpp)
+
+set(MAGIC_DEALR_PLUGIN_SOURCES
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/Parameters.cpp
+    Source/PresetManager.cpp
+    Source/ui/CustomLookAndFeel.cpp
+    Source/ui/Widgets.cpp
+    Source/ui/ChainStrip.cpp
+    Source/ui/MatterVisualizer.cpp
+    Source/ui/Panels.cpp)
+
+if(MAGIC_DEALR_BUILD_PLUGIN)
+juce_add_plugin(MagicDealr
+    PRODUCT_NAME                "Magic Dealr"
+    COMPANY_NAME                "w Dealr"
+    COMPANY_COPYRIGHT           "w Dealr"
+    BUNDLE_ID                   "com.wdealr.magicdealr"
+    PLUGIN_MANUFACTURER_CODE    Wdlr
+    PLUGIN_CODE                 Mgdl
+    DESCRIPTION                 "Creative multi-effect: color, space and movement for any sound"
+    FORMATS                     VST3 Standalone
+    IS_SYNTH                    FALSE
+    NEEDS_MIDI_INPUT            FALSE
+    NEEDS_MIDI_OUTPUT           FALSE
+    IS_MIDI_EFFECT              FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    VST3_CATEGORIES             Fx
+    COPY_PLUGIN_AFTER_BUILD     ${MAGIC_DEALR_COPY_PLUGIN})
+
+target_sources(MagicDealr PRIVATE ${MAGIC_DEALR_DSP_SOURCES} ${MAGIC_DEALR_PLUGIN_SOURCES})
+target_include_directories(MagicDealr PRIVATE Source)
+
+target_compile_definitions(MagicDealr PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+target_link_libraries(MagicDealr
+    PRIVATE
+        MagicDealrData
+        juce::juce_audio_utils
+        juce::juce_audio_processors
+        juce::juce_dsp
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+endif()
+
+# ---------------------------------------------------------------------------
+# DSP tests (console app, no GUI) - run with ctest
+# ---------------------------------------------------------------------------
+if(MAGIC_DEALR_BUILD_TESTS)
+    enable_testing()
+    juce_add_console_app(MagicDealrTests PRODUCT_NAME "MagicDealrTests")
+    target_sources(MagicDealrTests PRIVATE tests/DspTests.cpp ${MAGIC_DEALR_DSP_SOURCES} ${MAGIC_DEALR_PLUGIN_SOURCES})
+    target_include_directories(MagicDealrTests PRIVATE Source)
+    target_compile_definitions(MagicDealrTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+    target_compile_definitions(MagicDealrTests PRIVATE JucePlugin_Name="Magic Dealr" JucePlugin_VersionString="0.1.0")
+    target_link_libraries(MagicDealrTests
+        PRIVATE MagicDealrData juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
+        PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+    add_test(NAME Dsp COMMAND MagicDealrTests)
+endif()
+
+# ---------------------------------------------------------------------------
+# Developer tool: renders the editor to a PNG (used to check the UI headlessly)
+# ---------------------------------------------------------------------------
+if(MAGIC_DEALR_BUILD_TOOLS)
+    juce_add_console_app(MagicDealrSnapshot PRODUCT_NAME "MagicDealrSnapshot")
+    target_sources(MagicDealrSnapshot PRIVATE tools/Snapshot.cpp
+        ${MAGIC_DEALR_DSP_SOURCES} ${MAGIC_DEALR_PLUGIN_SOURCES})
+    target_include_directories(MagicDealrSnapshot PRIVATE Source)
+    target_compile_definitions(MagicDealrSnapshot PRIVATE
+        JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 MAGIC_DEALR_SNAPSHOT_TOOL=1
+        JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="Magic Dealr" JucePlugin_VersionString="0.1.0")
+    target_link_libraries(MagicDealrSnapshot
+        PRIVATE MagicDealrData juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
+        PUBLIC juce::juce_recommended_config_flags)
+endif()

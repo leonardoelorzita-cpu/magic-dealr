@@ -1,0 +1,27 @@
+{
+  "comment": "Each macro adds depth x macro value to the amount of the listed modules (only modules that are on are heard). Phases 2-5 will extend targets to each module's own parameters.",
+  "macros": [
+    { "id": "macro_color", "name": "color", "targets": [
+      { "module": "sat", "depth": 0.6 },
+      { "module": "tap", "depth": 0.45 },
+      { "module": "enh", "depth": 0.35 }
+    ] },
+    { "id": "macro_space", "name": "space", "targets": [
+      { "module": "spk", "depth": 0.35 },
+      { "module": "dly", "depth": 0.45 },
+      { "module": "rev", "depth": 0.6 },
+      { "module": "wid", "depth": 0.3 }
+    ] },
+    { "id": "macro_motion", "name": "motion", "targets": [
+      { "module": "rbt", "depth": 0.35 },
+      { "module": "brk", "depth": 0.55 },
+      { "module": "pit", "depth": 0.2 }
+    ] },
+    { "id": "macro_chaos", "name": "chaos", "targets": [
+      { "module": "rbt", "depth": 0.6 },
+      { "module": "spk", "depth": 0.4 },
+      { "module": "tap", "depth": 0.25 },
+      { "module": "brk", "depth": 0.2 }
+    ] }
+  ]
+}
