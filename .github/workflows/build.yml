@@ -40,7 +40,7 @@ jobs:
       - name: Configure (CMake, Visual Studio x64)
         run: cmake -S . -B build -A x64 "-DMAGIC_DEALR_JUCE_TAG=${{ env.JUCE_TAG }}" -DMAGIC_DEALR_BUILD_TESTS=ON
 
-      - name: Build VST3, Standalone and tests
+      - name: Build VST3, Standalone, tests and the sound library
         run: cmake --build build --config ${{ env.BUILD_TYPE }} --parallel --target MagicDealr_VST3 MagicDealr_Standalone MagicDealrTests
 
       - name: Run DSP tests
@@ -61,9 +61,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist\vst3, dist\standalone | Out-Null
           Copy-Item -Recurse "$art\VST3\Magic Dealr.vst3" "dist\vst3\"
           Copy-Item "$art\Standalone\Magic Dealr.exe" "dist\standalone\"
+          Copy-Item -Recurse "$art\Standalone\MagicDealrLibrary" "dist\standalone\"
           Copy-Item README.md dist\
+          if (-not (Test-Path "dist\vst3\Magic Dealr.vst3\Contents\Resources\MagicDealrLibrary\version.txt")) { throw "sound library missing from the VST3 bundle" }
           Compress-Archive -Path "dist\vst3\Magic Dealr.vst3", README.md -DestinationPath "dist\MagicDealr-Windows-VST3.zip" -Force
-          Compress-Archive -Path "dist\standalone\Magic Dealr.exe" -DestinationPath "dist\MagicDealr-Windows-Standalone.zip" -Force
+          Compress-Archive -Path "dist\standalone\Magic Dealr.exe", "dist\standalone\MagicDealrLibrary" -DestinationPath "dist\MagicDealr-Windows-Standalone.zip" -Force
 
       - name: Upload VST3 artifact
         uses: actions/upload-artifact@v4

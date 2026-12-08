@@ -444,8 +444,12 @@ juce::Font CustomLookAndFeel::getComboBoxFont (juce::ComboBox& box)
 
 void CustomLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
 {
-    label.setBounds (8, 1, box.getWidth() - 28, box.getHeight() - 4);
-    label.setFont (getComboBoxFont (box));
+    // One line only (long names, like the reverb spaces, shrink a little and then end in "...").
+    const auto f = getComboBoxFont (box);
+    const int lineH = juce::roundToInt (f.getHeight()) + 3;
+    label.setBounds (8, (box.getHeight() - lineH) / 2 - 1, box.getWidth() - 28, lineH);
+    label.setFont (f);
+    label.setMinimumHorizontalScale (0.72f);
     label.setJustificationType (juce::Justification::centred);
     label.setColour (juce::Label::textColourId, colours::text);
 }

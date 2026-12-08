@@ -1,4 +1,5 @@
 #include "Parameters.h"
+#include "dsp/Library.h"
 #include "Text.h"
 
 namespace md::params
@@ -63,7 +64,11 @@ namespace
                 fl (g, "tap_wow", "Tape+Noise Wow", 0.0f, 1.0f, 0.35f, pctF);
                 fl (g, "tap_flutter", "Tape+Noise Flutter", 0.0f, 1.0f, 0.25f, pctF);
                 fl (g, "tap_noise", "Tape+Noise Ruido", 0.0f, 1.0f, 0.25f, pctF);
-                ch (g, "tap_noisetype", "Tape+Noise Tipo de ruido", { "siseo", "vinilo", "zumbido", "todos" }, 1);
+                {
+                    StringArray types { "siseo", "vinilo", "zumbido", "todos" };
+                    for (auto& t : library::textures) types.add (juce::String::fromUTF8 (t.name));
+                    ch (g, "tap_noisetype", "Tape+Noise Tipo de ruido", types, 1);
+                }
                 fl (g, "tap_duck", "Tape+Noise Esquivar ruido", 0.0f, 1.0f, 0.5f, pctF);
                 ch (g, "tap_speed", "Tape+Noise Velocidad", { "7.5 ips", "15 ips", "30 ips" }, 1);
                 bl (g, "tap_stop", "Tape+Noise Parada de cinta", false);
@@ -103,7 +108,7 @@ namespace
             case ModuleId::delay:
                 ch (g, "dly_time", "Delay Tiempo", divisions(), 9);
                 fl (g, "dly_feedback", "Delay Retroalimentación"_u, 0.0f, 0.95f, 0.4f, pctF);
-                ch (g, "dly_mode", "Delay Modo", { "limpio", "cinta", "ping-pong", "lo-fi" }, 1);
+                ch (g, "dly_mode", "Delay Modo", { "limpio", "cinta", "ping-pong", "lo-fi", "analógico (BBD)"_u, "difuso" }, 1);
                 fl (g, "dly_hp", "Delay Corte de graves", 20.0f, 2000.0f, 150.0f, hz, 200.0f);
                 fl (g, "dly_lp", "Delay Corte de agudos", 1000.0f, 20000.0f, 7000.0f, hz, 5000.0f);
                 bl (g, "dly_sync", "Delay Sincronía"_u, true);
@@ -125,6 +130,12 @@ namespace
                 fl (g, "rev_width", "Reverb Anchura", 0.0f, 1.0f, 1.0f, pctF);
                 fl (g, "rev_duck", "Reverb Esquivar", 0.0f, 1.0f, 0.0f, pctF);
                 bl (g, "rev_freeze", "Reverb Congelar", false);
+                ch (g, "rev_engine", "Reverb Motor", { "algorítmica"_u, "convolución"_u }, 0);
+                {
+                    StringArray spaces;
+                    for (int i = 0; i < library::numImpulseResponses; ++i) spaces.add (library::impulseName (i));
+                    ch (g, "rev_space", "Reverb Espacio", spaces, 2 * 16 + 1);   // Sala de conciertos, lejos
+                }
                 break;
 
             case ModuleId::pitch:
@@ -210,7 +221,7 @@ const std::vector<ControlSpec>& controlsFor (ModuleId id)
         { { "tap_wow", "wow", false, "deriva lenta de afinación (cantidad = edad de la cinta)" },
           { "tap_flutter", "flutter", false, "temblor rápido de afinación" },
           { "tap_noise", "ruido", false, "nivel de ruido" },
-          { "tap_noisetype", "tipo de ruido", false, "siseo, crujido de vinilo, zumbido o todos" },
+          { "tap_noisetype", "tipo de ruido", false, "generadores en vivo (siseo, vinilo, zumbido, todos) o texturas de la biblioteca: cinta, casete, vinilo, shellac, zumbido y radio AM" },
           { "tap_duck", "esquivar", true, "el ruido se aparta cuando suena la señal" },
           { "tap_speed", "velocidad", true, "velocidad de la cinta: más lenta = más oscura y con más cuerpo en graves" },
           { "tap_stop", "parada", true, "parada de cinta: la máquina se frena hasta detenerse" } },
@@ -237,7 +248,7 @@ const std::vector<ControlSpec>& controlsFor (ModuleId id)
         // delay
         { { "dly_time", "tiempo", false, "tiempo del eco a tempo (cantidad = nivel del eco)" },
           { "dly_feedback", "retroalim.", false, "cuántas repeticiones" },
-          { "dly_mode", "modo", false, "limpio, cinta, ping-pong o lo-fi" },
+          { "dly_mode", "modo", false, "limpio, cinta (histéresis), ping-pong, lo-fi, analógico BBD (oscurece con el tiempo) o difuso (cada repetición se vuelve nube)" },
           { "dly_hp", "corte graves", false, "quita graves a los ecos" },
           { "dly_lp", "corte agudos", false, "oscurece los ecos" },
           { "dly_sync", "sincronía", true, "a tempo / tiempo libre en ms" },
@@ -247,9 +258,11 @@ const std::vector<ControlSpec>& controlsFor (ModuleId id)
           { "dly_width", "anchura", true, "anchura estéreo de los ecos" },
           { "dly_freeze", "congelar", true, "sostiene los ecos en un loop infinito" } },
         // reverb
-        { { "rev_mode", "modo", false, "cuarto, placa, sala o nube (cantidad = nivel de la reverb)" },
-          { "rev_size", "tamaño", false, "tamaño del espacio" },
-          { "rev_decay", "caída", false, "tiempo de caída" },
+        { { "rev_engine", "motor", false, "algorítmica (red de retardos) o convolución (biblioteca de 100 espacios modelados)" },
+          { "rev_space", "espacio", false, "espacio de la biblioteca para el motor de convolución" },
+          { "rev_mode", "modo", false, "cuarto, placa, sala o nube del motor algorítmico (cantidad = nivel de la reverb)" },
+          { "rev_size", "tamaño", false, "tamaño del espacio (en convolución: acorta o alarga la cola)" },
+          { "rev_decay", "caída", false, "tiempo de caída del motor algorítmico" },
           { "rev_predelay", "pre-retardo", false, "espacio antes de que empiece la reverb" },
           { "rev_damp", "amortiguar", false, "qué tan rápido se apagan los agudos" },
           { "rev_mod", "modulación", true, "movimiento en la cola" },

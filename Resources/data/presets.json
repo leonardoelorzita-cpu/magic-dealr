@@ -439,6 +439,181 @@
         "wid_amount": 0.4,
         "macro_chaos": 0.2
       }
+    },
+    {
+      "name": "Cathedral Vocal",
+      "category": "Vocals",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "rev_on": 1,
+        "rev_engine": 1,
+        "rev_space": 49,
+        "rev_amount": 0.45,
+        "rev_mix": 0.5,
+        "rev_predelay": 35,
+        "rev_lowcut": 220,
+        "rev_duck": 0.35,
+        "enh_on": 1,
+        "enh_amount": 0.45,
+        "enh_air": 0.6
+      }
+    },
+    {
+      "name": "Studio Plate",
+      "category": "Vocals",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "rev_on": 1,
+        "rev_engine": 1,
+        "rev_space": 56,
+        "rev_amount": 0.4,
+        "rev_mix": 0.55,
+        "rev_predelay": 18,
+        "rev_lowcut": 180,
+        "sat_on": 1,
+        "sat_amount": 0.18,
+        "sat_mode": 0
+      }
+    },
+    {
+      "name": "Surf Spring",
+      "category": "Melodies",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "rev_on": 1,
+        "rev_engine": 1,
+        "rev_space": 76,
+        "rev_amount": 0.55,
+        "rev_mix": 0.6,
+        "sat_on": 1,
+        "sat_amount": 0.3,
+        "sat_mode": 0,
+        "tap_on": 1,
+        "tap_amount": 0.2,
+        "tap_noise": 0.0
+      }
+    },
+    {
+      "name": "Gated 80s",
+      "category": "Rhythm",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "rev_on": 1,
+        "rev_engine": 1,
+        "rev_space": 88,
+        "rev_amount": 0.7,
+        "rev_mix": 0.7,
+        "rev_lowcut": 150,
+        "sat_on": 1,
+        "sat_amount": 0.25,
+        "sat_mode": 1
+      }
+    },
+    {
+      "name": "BBD Echoes",
+      "category": "Melodies",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "dly_on": 1,
+        "dly_mode": 4,
+        "dly_time": 9,
+        "dly_feedback": 0.55,
+        "dly_amount": 0.5,
+        "dly_mod": 0.35,
+        "rev_on": 1,
+        "rev_engine": 1,
+        "rev_space": 21,
+        "rev_amount": 0.25
+      }
+    },
+    {
+      "name": "Tape Echo Chamber",
+      "category": "Lo-fi",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "tap_on": 1,
+        "tap_amount": 0.4,
+        "tap_noisetype": 4,
+        "tap_noise": 0.3,
+        "dly_on": 1,
+        "dly_mode": 1,
+        "dly_time": 8,
+        "dly_feedback": 0.45,
+        "dly_amount": 0.45,
+        "rev_on": 1,
+        "rev_engine": 1,
+        "rev_space": 21,
+        "rev_amount": 0.35
+      }
+    },
+    {
+      "name": "Dusty Vinyl",
+      "category": "Lo-fi",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "tap_on": 1,
+        "tap_amount": 0.5,
+        "tap_noisetype": 7,
+        "tap_noise": 0.6,
+        "tap_wow": 0.3,
+        "sat_on": 1,
+        "sat_amount": 0.25,
+        "sat_mode": 0,
+        "enh_on": 1,
+        "enh_amount": 0.3,
+        "enh_body": 0.6,
+        "enh_air": 0.1
+      }
+    },
+    {
+      "name": "Old Radio",
+      "category": "Lo-fi",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "tap_on": 1,
+        "tap_amount": 0.6,
+        "tap_noisetype": 11,
+        "tap_noise": 0.5,
+        "sat_on": 1,
+        "sat_amount": 0.45,
+        "sat_mode": 2,
+        "sat_lowcut": 350
+      }
+    },
+    {
+      "name": "Shellac 78",
+      "category": "Lo-fi",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "tap_on": 1,
+        "tap_amount": 0.85,
+        "tap_noisetype": 9,
+        "tap_noise": 0.55,
+        "tap_speed": 0,
+        "sat_on": 1,
+        "sat_amount": 0.35,
+        "sat_mode": 1
+      }
+    },
+    {
+      "name": "Diffuse Clouds",
+      "category": "Space",
+      "order": "0,1,2,3,4,5,6,7,8,9",
+      "params": {
+        "dly_on": 1,
+        "dly_mode": 5,
+        "dly_time": 11,
+        "dly_feedback": 0.7,
+        "dly_amount": 0.45,
+        "rev_on": 1,
+        "rev_engine": 1,
+        "rev_space": 81,
+        "rev_amount": 0.5,
+        "spk_on": 1,
+        "spk_amount": 0.35,
+        "wid_on": 1,
+        "wid_amount": 0.35
+      }
     }
   ]
 }

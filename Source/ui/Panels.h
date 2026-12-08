@@ -32,6 +32,7 @@ private:
         bool advanced = false;
     };
 
+    static void addSpaceMenu (juce::ComboBox& box, const juce::StringArray& names);
     void addKnob (const juce::String& id, const juce::String& label, const juce::String& tooltip, bool advanced, juce::Component* readoutParent);
     void showPage (bool more);
     int countControls (bool advanced) const;

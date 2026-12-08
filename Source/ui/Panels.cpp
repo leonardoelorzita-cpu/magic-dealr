@@ -1,6 +1,7 @@
 #include "Panels.h"
 #include "../Text.h"
 #include "FxColours.h"
+#include "../dsp/Library.h"
 
 namespace md::ui
 {
@@ -15,6 +16,34 @@ namespace
 }
 
 //==============================================================================
+void ModulePanel::addSpaceMenu (juce::ComboBox& box, const juce::StringArray& names)
+{
+    // The 100 spaces of the library, grouped (the catalogue is already in this order, so the item
+    // positions still match the parameter's choices).
+    struct Group { const char* prefix; const char* title; };
+    static const Group groups[] {
+        { "room_", "cuartos y estudios" }, { "chamber_", "cámaras" }, { "hall_", "salas" },
+        { "church_", "iglesias y grandes espacios" }, { "space_", "iglesias y grandes espacios" },
+        { "plate_", "placas" }, { "spring_", "resortes" }, { "cloud_", "nubes" }, { "fx_", "efectos" } };
+    auto* root = box.getRootMenu();
+    juce::String currentTitle;
+    juce::PopupMenu sub;
+    auto flush = [&]
+    {
+        if (currentTitle.isNotEmpty()) root->addSubMenu (currentTitle, sub);
+        sub = juce::PopupMenu();
+    };
+    for (int i = 0; i < names.size(); ++i)
+    {
+        const juce::String file (md::library::spaces[(size_t) (i / md::library::numMicPositions)].file);
+        juce::String title = "otros";
+        for (auto& g : groups) if (file.startsWith (g.prefix)) title = utf8 (g.title);
+        if (title != currentTitle) { flush(); currentTitle = title; }
+        sub.addItem (i + 1, names[i]);
+    }
+    flush();
+}
+
 ModulePanel::ModulePanel (MagicDealrAudioProcessor& p) : processor (p)
 {
     addAndMakeVisible (onButton);
@@ -53,7 +82,10 @@ void ModulePanel::setModule (ModuleId id, juce::Component* readoutParent)
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (parameter))
         {
             auto combo = std::make_unique<LabeledCombo> (utf8 (spec.label));
-            combo->combo().addItemList (choice->choices, 1);
+            if (juce::String (spec.id) == "rev_space")
+                addSpaceMenu (combo->combo(), choice->choices);
+            else
+                combo->combo().addItemList (choice->choices, 1);
             combo->combo().setTooltip (utf8 (spec.tooltip));
             Control c;
             c.comboAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (state, spec.id, combo->combo());
@@ -185,6 +217,14 @@ void ModulePanel::paint (juce::Graphics& g)
     g.setColour (colours::textDim);
     g.setFont (panelFont (*this, 12.5f));
     g.drawFittedText (utf8 (mod.description), header.toNearestInt(), juce::Justification::topLeft, 2, 0.9f);
+
+    if (current == ModuleId::reverb && ! md::library::available())
+    {
+        g.setColour (colours::textFaint);
+        g.setFont (panelFont (*this, 11.0f));
+        g.drawText (utf8 ("biblioteca de espacios no encontrada: la convolución usa el motor algorítmico"),
+                    r.removeFromBottom (16.0f).translated (0.0f, -30.0f), juce::Justification::centredLeft, true);
+    }
 
     // Which page is showing.
     auto bottom = r.removeFromBottom (32.0f).withTrimmedRight (100.0f);

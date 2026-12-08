@@ -14,15 +14,15 @@ Plugin **VST3 Effect** (+ app **Standalone** para pruebas) hecho en **C++ / JUCE
 | Movement | **Bounces** | Graba sin parar (12 s). En cada paso de la rejilla tira los dados (amount = probabilidad) y atrapa el trozo que acaba de sonar: **bounce** (repeticiones que se aceleran y caen en volumen, tono y brillo), **stutter**, **loop**, **burst** (ráfaga de golpes mínimos con octavas y quintas) o **drop** (tape stop o reversa). Ventanas de 2 ms, ducking del original, historial para no repetir combinaciones y **candado de semilla**: con lock, los mismos rebotes en la misma posición musical en cada reproducción y exportación |
 | Movement | **Breaker** | Tres carriles a tempo (1 tiempo a 4 compases): volumen (pump, corcheas, offbeat, trance gate, tresillos, stutter final, chop), paneo (negras, corcheas, círculo, barrido, ping aleatorio) y tiempo (half-time, reversa, tape stop, repeat) con swing y suavizado |
 | Movement | **Pitch** | Transposición espectral de alta calidad (**Signalsmith Stretch**, MIT) con preservación de formantes, timbre, cents, glide y modos shift / octaver / double. Su latencia se reporta a FL Studio |
-| Color | **Saturation** | **Oversampling 4x** (IIR polifásico), cinco curvas (tube, tape, diode, fold, bit), bias para armónicos pares, tono, low cut previo y auto gain por RMS |
-| Color | **Tape+Noise** | Línea con interpolación cúbica para wow (con deriva analógica) y flutter, saturación de cinta, head bump y roll-off según la velocidad (7.5/15/30 ips), hiss, crujido de vinilo y hum que se apartan cuando suena la señal, y tape stop |
-| Color | **Enhancer** | Cuerpo (shelf + armónicos de graves), claridad (corte dinámico del barro 250–500 Hz), presencia dinámica y aire (excitador armónico + shelf) |
-| Space | **Sparkless** | Motor granular real: buffer de 4 s con feedback y freeze, hasta **64 granos** con ventana Hann, posición, spray, pitch, octavas/quintas aleatorias, reversa, paneo y rejilla a tempo opcional |
-| Space | **Delay** | Líneas estéreo con interpolación cúbica y glide, a tempo o en ms; modos clean, tape (saturación + wow), ping-pong y lo-fi (crush + banda); filtros en el feedback, modulación, ducking, ancho y freeze |
-| Space | **Reverb** | **FDN de 8 líneas** con matriz Householder, decaimiento RT60 exacto por línea, damping, 4 difusores por lado, líneas moduladas, pre-delay, low cut, ducking, ancho y freeze. Modos room, plate, hall y cloud |
+| Color | **Saturation** | **Oversampling 8x de fase lineal** (FIR equiripple) + **anti-aliasing por antiderivada (ADAA)** en cada curva: el aliasing audible queda ~87 dB bajo los armónicos. **Válvula** = etapa de triodo con conducción de rejilla y **bias que se desplaza con la dinámica** (respira con la música); cinta, diodo, pliegue y bits; pre-énfasis/de-énfasis, bias para armónicos pares, tono, low cut previo y auto gain por RMS |
+| Color | **Tape+Noise** | **Histéresis magnética Jiles-Atherton** (Runge-Kutta 4, oversampling 4x) con pre/de-énfasis de grabación, wow (con deriva analógica) y flutter, head bump y roll-off según la velocidad (7.5/15/30 ips), tape stop, y ruido en vivo o **texturas de la biblioteca** (cinta 15 ips, casete, vinilo, vinilo polvoso, vinilo gastado, shellac 78 rpm, zumbido 50 Hz, radio AM) que se apartan cuando suena la señal |
+| Color | **Enhancer** | Cuerpo (shelf + armónicos de graves), claridad (corte dinámico del barro 250–500 Hz), presencia dinámica y aire (excitador armónico + shelf); los dos generadores de armónicos con ADAA |
+| Space | **Sparkless** | Motor granular real: buffer de 4 s con feedback y freeze, hasta **64 granos** con ventana Hann, posición, spray, pitch, octavas/quintas aleatorias, reversa, paneo y rejilla a tempo opcional; lectura con **mipmaps** (copias filtradas) para que los granos transpuestos hacia arriba no generen aliasing |
+| Space | **Delay** | Líneas estéreo con interpolación cúbica y glide, a tempo o en ms; modos limpio, cinta (**histéresis** en el lazo + wow), ping-pong, lo-fi, **analógico BBD** (compander 2:1, sample & hold al reloj del chip con su aliasing, filtros que siguen al reloj: los ecos largos se oscurecen, clipping suave, silbido de reloj) y **difuso** (difusores allpass en el lazo); filtros en el feedback, modulación, ducking, ancho y freeze |
+| Space | **Reverb** | Dos motores. **Convolución** con la biblioteca de **100 espacios** (convolución particionada no uniforme, latencia cero, carga en segundo plano; tamaño reescala la cola, damping, freeze que captura la cola). **Algorítmico**: FDN de **16 líneas** con matriz Householder, reflexiones tempranas por modo, decaimiento RT60 exacto por línea, damping, 4 difusores por lado, líneas moduladas. Comunes: pre-delay, low cut, ducking, ancho |
 | Output | **Wider** | Crossover Linkwitz-Riley con graves en mono, mid/side, micro-shift o Haas, siempre sumado al lado S para que la suma mono no cambie |
 
-Además: **low cut / high cut master**, latencia dinámica (solo cuentan los efectos encendidos), limitador de seguridad y 26 presets de fábrica.
+Además: **low cut / high cut master**, latencia dinámica (solo cuentan los efectos encendidos), limitador de seguridad y 36 presets de fábrica. Con todo apagado el plugin es **transparente** (null test en las pruebas).
 
 ## Cómo se usa
 
@@ -74,6 +74,25 @@ Un solo visualizador en 3D: una sustancia de **obsidiana líquida / vidrio dicro
 
 Si la GPU se queda atrás, el shader baja su calidad solo (menos pasos, más largos) y la recupera cuando hay margen. Sin OpenGL (herramienta Snapshot o una máquina donde el shader no corre) la misma escena se calcula por CPU (`Source/ui/MatterScene.cpp`).
 
+### Calidad de audio y biblioteca de sonido
+
+El plugin pesa unos **195 MB**: casi todo es su **biblioteca de sonido**, no código. No hay grabaciones de otros productos: cada archivo se **sintetiza a partir de un modelo físico** con `tools/SpaceGen.cpp` durante la compilación (unos 30 s) y viaja dentro del bundle (`Magic Dealr.vst3/Contents/Resources/MagicDealrLibrary`; en el Standalone, junto al `.exe`). El catálogo está en `Source/dsp/SpaceLibrary.h`.
+
+- **100 respuestas de impulso** (50 espacios × micrófono cerca/lejos, 24-bit / 48 kHz): cuartos y estudios, cámaras, salas, iglesias y grandes espacios con el **método de fuentes imagen** (reflexiones tempranas por banda de octava, con dispersión) y una cola estadística con RT60 de **Eyring** por banda, absorción del aire y coherencia entre canales que baja con la frecuencia; **placas** de acero por **síntesis modal** de una placa delgada de Kirchhoff (decenas de miles de modos, excitador y pastillas colocados sobre la placa); **resortes** con el modelo paramétrico de cadenas de allpass dispersivos; nubes, compuerta y reversa. El RT60 medido de cada espacio coincide con su objetivo (p. ej. sala de conciertos 2.08 s para 2.10 s a 500 Hz).
+- **8 texturas** de 32 s en loop sin costura: cinta, casete (con dropouts), vinilo limpio/polvoso/gastado (clics con resonancia, polvo que vuelve en cada vuelta del disco a 33⅓ rpm, rumble), shellac 78 rpm, zumbido de red con rizado de rectificador y radio AM.
+- Si la biblioteca no está, la reverb usa el motor algorítmico y Tape+Noise sus generadores en vivo.
+
+Técnicas aplicadas (de publicaciones abiertas; no se copió código de nadie):
+
+- ADAA: Parker, Zavalishin y Le Bivic (DAFx-16); Bilbao, Esqueda, Parker y Välimäki, *IEEE Signal Processing Letters* (2017).
+- Histéresis de cinta: Chowdhury, *Real-time physical modelling for analog tape machines* (DAFx-19), modelo de Jiles-Atherton.
+- BBD: Raffel y Smith, *Practical modeling of bucket-brigade device circuits* (DAFx-10); Holters y Parker (DAFx-18).
+- Reverb de placa: Bilbao, modelo de placa delgada; síntesis modal. Resortes: Välimäki, Parker y Abel, *Parametric spring reverberation effect* (JAES 2010); Parker (EURASIP 2011).
+- Triodo: Pakarinen y Yeh, *A review of digital techniques for modeling vacuum-tube guitar amplifiers* (CMJ 2009).
+- Transparencia: la crítica a multiefectos que nunca suenan del todo transparentes llevó a una prueba de cancelación (null test).
+
+Coste: con calidad máxima siempre activa, la cadena completa usa más CPU que antes (en la máquina de pruebas, de ~5 % a ~22 % de un núcleo con los 10 efectos encendidos). Si la GPU o la CPU van justas, la Cámara de Materia baja su calidad sola; el audio nunca.
+
 ---
 
 ## Descargar el plugin ya compilado (GitHub Actions)
@@ -82,7 +101,7 @@ Cada `push` a `main` compila en Windows, corre las pruebas y valida el VST3 con 
 
 1. Pestaña **Actions** → el último run de **Build Magic Dealr**.
 2. Descarga el artifact **MagicDealr-Windows-VST3** (y si quieres **MagicDealr-Windows-Standalone**).
-3. Copia la carpeta `Magic Dealr.vst3` completa a `C:\Program Files\Common Files\VST3`.
+3. Copia la carpeta `Magic Dealr.vst3` **completa** (incluye la biblioteca de sonido, ~190 MB) a `C:\Program Files\Common Files\VST3`.
 4. En FL Studio: **Options → Manage plugins → Find installed plugins**. Aparece como **Magic Dealr** de **w Dealr** (Effects).
 
 Con un tag `v0.1.0` (o un *release*), los `.zip` se adjuntan al release.
@@ -105,7 +124,7 @@ cmake --build build --config Release --target MagicDealr_VST3 MagicDealr_Standal
 | `MAGIC_DEALR_BUILD_TOOLS` | `OFF` | `MagicDealrSnapshot`: renderiza la interfaz a PNG sin ventana (`--skin N --preset N --select N --scale S`, `--set sat_on=1 --set sat_mode=3`, `--chamber` solo la cámara, `--scene f.json` sus uniforms). |
 | `JUCE_DIR` | — | Usar una copia local de JUCE. |
 
-Las pruebas cubren que cada ley de la cámara cambie la materia y que el color de un efecto llegue al vidrio, el orden de la cadena, los fundidos de encendido, la mezcla por efecto, el reordenamiento sin clics, el limitador, la separación de bandas, macros, presets, candados, dados, A/B, undo y guardar/cargar el estado.
+Las pruebas cubren la transparencia (null test), el aliasing de Saturation, el nivel de la histéresis, los 6 modos de Delay y el nivel del BBD, la reverb por convolución (carga, cola y nivel), que cada ley de la cámara cambie la materia y que el color de un efecto llegue al vidrio, el orden de la cadena, los fundidos de encendido, la mezcla por efecto, el reordenamiento sin clics, el limitador, la separación de bandas, macros, presets, candados, dados, A/B, undo y guardar/cargar el estado.
 
 ## Estructura
 
@@ -114,6 +133,7 @@ Source/
   dsp/         Modules (tabla de efectos y orden), FxModule (interfaz de cada efecto),
                FxChain (cadena reordenable, fundidos, mezcla y compensación de latencia),
                Effects.h + ColorEffects / SpaceEffects / MovementEffects (los 10 motores),
+               Nonlinear (ADAA, histéresis), Library + SpaceLibrary (biblioteca y su carga sin bloqueos),
                DspUtil (filtros, líneas de retardo, ruido), Analysis (bandas, limitador)
   ui/          CustomLookAndFeel y Widgets (estética w Dealr), ChainStrip (tarjetas),
                FxColours (color de cada efecto), MatterVisualizer (física de la Cámara de Materia),
@@ -123,7 +143,7 @@ Source/
 Resources/data presets.json, macros.json
 Resources/fonts Poppins (SIL Open Font License)
 tests/         DspTests.cpp
-tools/         Snapshot.cpp, palette_check.py
+tools/         Snapshot.cpp, palette_check.py, SpaceGen.cpp (biblioteca de sonido)
 ```
 
 Para agregar un efecto: implementa `md::FxModule` (todo se reserva en `prepare`, nada en `process`), regístralo con `FxChain::setModule` y añade sus parámetros con el prefijo de su tarjeta (`sat_`, `rbt_`...).
