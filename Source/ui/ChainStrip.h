@@ -7,7 +7,10 @@ namespace md::ui
 {
 
 /** One effect card, framed by a glossy 1.5 px rim in the effect's own colour: on/off light, name and group, a mini amount knob (with the macro ring),
-    a lock glyph when the dice can't touch it. Click selects, hold and drag reorders. */
+    a lock glyph when the dice can't touch it, its place in the chain (01..10) and a grip on hover.
+    Two separate signals: ON = the rim glows in the effect's colour and the light is lit;
+    SELECTED (open in the panel) = the card is pressed in, framed by a neutral focus ring, with a tab
+    underneath pointing to the panel. Click selects, hold and drag reorders. */
 class ModuleCard : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -26,6 +29,11 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { hovered = false; repaint(); }
+
+    /** Position in the chain (0 = first): shown as 01..10 on the card. */
+    void setSlot (int s) { if (s != slot) { slot = s; repaint(); } }
 
     std::function<void (ModuleId)> onSelect;
     std::function<void (ModuleCard&)> onDragStart;
@@ -46,7 +54,8 @@ private:
     juce::Slider amount;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> amountAttachment;
 
-    bool selected = false, on = false, locked = false, pressedOnLed = false, dragStarted = false;
+    bool selected = false, on = false, locked = false, pressedOnLed = false, dragStarted = false, hovered = false;
+    int slot = -1;
     float popAmount = 0.0f, glow = 0.0f, selGlow = 0.0f, shownAmount = 0.0f;
     float flipPhase = 1.0f, flipDelay = 0.0f;
     bool flipping = false;

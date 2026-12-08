@@ -3,6 +3,7 @@
 //                            [--set paramId=value ...]   (real values, e.g. --set sat_on=1 --set sat_mode=3)
 //                            [--chamber]                 (writes only the Matter Chamber)
 //                            [--scene file.json]         (also writes the chamber's shader uniforms)
+//                            [--tone sub|bright]         (test signal: 808-like sub hits, or hats and air)
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
@@ -39,6 +40,8 @@ int main (int argc, char** argv)
     juce::MidiBuffer midi;
     juce::Random rnd (3);
     const bool quiet = args.contains ("--quiet");
+    const juce::String tone = argValue ("--tone");      // "", "sub" or "bright"
+    double hp = 0.0, prevNoise = 0.0;
     for (int b = 0; b < 60; ++b)
     {
         for (int ch = 0; ch < 2; ++ch)
@@ -73,9 +76,17 @@ int main (int argc, char** argv)
             {
                 const double t = ((60 + k) * 512 + i) / 48000.0;
                 const double stereo = ch == 0 ? 1.0 : 0.55 + 0.45 * std::sin (t * 3.0);   // left and right differ
-                buf.setSample (ch, i, quiet ? 0.0f : (float) stereo * (float) (0.4 * std::sin (juce::MathConstants<double>::twoPi * 55.0 * t) * std::exp (-std::fmod (t, 0.25) * 6.0)
-                                                             + 0.18 * std::sin (juce::MathConstants<double>::twoPi * 440.0 * t)
-                                                             + 0.08 * (rnd.nextFloat() * 2.0f - 1.0f)));
+                double v = 0.4 * std::sin (juce::MathConstants<double>::twoPi * 55.0 * t) * std::exp (-std::fmod (t, 0.25) * 6.0)
+                         + 0.18 * std::sin (juce::MathConstants<double>::twoPi * 440.0 * t) + 0.08 * (rnd.nextFloat() * 2.0f - 1.0f);
+                if (tone == "sub")         // 808-like sub hits
+                    v = 0.8 * std::sin (juce::MathConstants<double>::twoPi * 45.0 * t) * std::exp (-std::fmod (t, 0.5) * 3.0);
+                else if (tone == "bright") // hats and air
+                {
+                    hp = 0.6 * hp + 0.6 * (rnd.nextFloat() * 2.0f - 1.0f) - 0.6 * prevNoise;
+                    prevNoise = rnd.nextFloat() * 2.0f - 1.0f;
+                    v = 0.5 * hp * std::exp (-std::fmod (t, 0.125) * 18.0) + 0.06 * std::sin (juce::MathConstants<double>::twoPi * 7000.0 * t);
+                }
+                buf.setSample (ch, i, quiet ? 0.0f : (float) (stereo * v));
             }
         proc.processBlock (buf, midi);
         editor->updatePhysics();
@@ -101,7 +112,9 @@ int main (int argc, char** argv)
         o->setProperty ("uAir", arr (air, 4)); o->setProperty ("uFlow", arr (flow, 4)); o->setProperty ("uGrav", arr (grav, 4));
         const float counts[] { (float) sc.ballCount, (float) sc.shardCount, (float) sc.ghostCount, (float) sc.sparkCount };
         o->setProperty ("uCounts", arr (counts, 4)); o->setProperty ("uPoles", vecs (sc.poles));
-        o->setProperty ("uHeat", sc.heat); o->setProperty ("uQuality", sc.quality); o->setProperty ("uK", sc.smoothK);
+        o->setProperty ("uHeat", sc.heat); o->setProperty ("uQuality", sc.quality);
+        const float matterU[] { sc.brightness, sc.warp, 0.0f, 0.0f };
+        o->setProperty ("uMatter", arr (matterU, 4)); o->setProperty ("uK", sc.smoothK);
         o->setProperty ("uBalls", vecs (sc.balls)); o->setProperty ("uBallShape", vecs (sc.ballShape)); o->setProperty ("uBallCol", vecs (sc.ballColour));
         o->setProperty ("uShards", vecs (sc.shards)); o->setProperty ("uShardRot", vecs (sc.shardRot)); o->setProperty ("uGhosts", vecs (sc.ghosts));
         o->setProperty ("uSparks", vecs (sc.sparks)); o->setProperty ("uSparkCol", vecs (sc.sparkColour));

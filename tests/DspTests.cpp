@@ -7,6 +7,7 @@
 #include "dsp/Analysis.h"
 #include "ui/MatterScene.h"
 #include "ui/FxColours.h"
+#include "ui/MatterVisualizer.h"
 #include "dsp/Library.h"
 #include <iostream>
 #include <functional>
@@ -685,6 +686,38 @@ static void testChamber()
     float r = 0.0f, b = 0.0f;
     for (int y = 28; y < 68; ++y) for (int x = 68; x < 124; ++x) { r += red.getPixelAt (x, y).getFloatRed(); b += red.getPixelAt (x, y).getFloatBlue(); }
     expect (r > b * 1.3f, "the effect's colour tints the matter (red " + juce::String (r, 1) + ", blue " + juce::String (b, 1) + ")");
+
+    // The living mass: the spectrum decides its material and weight, the level its volume.
+    {
+        auto run = [] (md::ui::MatterVisualizer::Inputs in, float fragment = 0.0f)
+        {
+            auto v = std::make_unique<md::ui::MatterVisualizer>();
+            v->setSize (600, 300);
+            v->getInputs = [in] { return in; };
+            md::ui::MatterVisualizer::Physics ph;
+            ph.fragment = fragment;
+            v->setPhysics (ph);
+            v->advance (4.0, 240);
+            const auto& sc = v->getScene();
+            float y = 0.0f, r = 0.0f, spread = 0.0f;
+            for (int i = 0; i < md::ui::matter::ball::clusterSize; ++i) { y += sc.balls[(size_t) i][1]; r += sc.balls[(size_t) i][3]; }
+            y /= md::ui::matter::ball::clusterSize; r /= md::ui::matter::ball::clusterSize;
+            for (int i = 0; i < md::ui::matter::ball::clusterSize; ++i)
+                spread = juce::jmax (spread, std::abs (sc.balls[(size_t) i][0]) + std::abs (sc.balls[(size_t) i][2]));
+            struct R { float brightness, y, radius, spread; };
+            return R { sc.brightness, y, r, spread };
+        };
+        const auto sub = run ({ 0.8f, 0.2f, 0.02f, 0.6f, 0.6f, 0.6f });
+        const auto hiss = run ({ 0.05f, 0.25f, 0.6f, 0.6f, 0.6f, 0.6f });
+        const auto quiet = run ({ 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f });
+        const auto broken = run ({ 0.3f, 0.4f, 0.2f, 0.6f, 0.6f, 0.6f }, 1.0f);
+        const auto whole = run ({ 0.3f, 0.4f, 0.2f, 0.6f, 0.6f, 0.6f }, 0.0f);
+        expect (sub.brightness < 0.25f && hiss.brightness > 0.75f, "sub turns the matter to obsidian, air to ghost white ("
+                + juce::String (sub.brightness, 2) + " / " + juce::String (hiss.brightness, 2) + ")");
+        expect (sub.y < hiss.y - 0.2f, "sub-heavy matter sinks, bright matter floats (" + juce::String (sub.y, 2) + " / " + juce::String (hiss.y, 2) + ")");
+        expect (quiet.radius < sub.radius * 0.6f, "silence contracts the mass (" + juce::String (quiet.radius, 2) + " vs " + juce::String (sub.radius, 2) + ")");
+        expect (broken.spread > whole.spread * 1.4f, "fragmentation pulls the cluster apart (" + juce::String (broken.spread, 2) + " vs " + juce::String (whole.spread, 2) + ")");
+    }
 
     // Ten distinct colours (contrast on every skin is checked by tools/palette_check.py).
     for (int i = 0; i < md::numModules; ++i)

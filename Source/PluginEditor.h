@@ -5,6 +5,7 @@
 #include "ui/CustomLookAndFeel.h"
 #include "ui/Widgets.h"
 #include "ui/ChainStrip.h"
+#include "ui/SignalFlow.h"
 #include "ui/MatterVisualizer.h"
 #include "ui/Panels.h"
 
@@ -78,6 +79,7 @@ private:
 
     // Cards and centre band
     md::ui::ChainStrip strip;
+    md::ui::SignalFlow flow;
     md::ui::MatterVisualizer chamber;
     md::ui::ModulePanel modulePanel;
 

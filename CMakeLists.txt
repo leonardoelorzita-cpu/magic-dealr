@@ -80,6 +80,7 @@ set(MAGIC_DEALR_PLUGIN_SOURCES
     Source/ui/Widgets.cpp
     Source/ui/ChainStrip.cpp
     Source/ui/FxColours.cpp
+    Source/ui/SignalFlow.cpp
     Source/ui/MatterVisualizer.cpp
     Source/ui/MatterScene.cpp
     Source/ui/Panels.cpp)

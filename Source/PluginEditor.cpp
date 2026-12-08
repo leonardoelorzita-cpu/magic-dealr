@@ -26,7 +26,7 @@ namespace
 //==============================================================================
 MagicDealrAudioProcessorEditor::MagicDealrAudioProcessorEditor (MagicDealrAudioProcessor& p)
     : AudioProcessorEditor (&p), processor (p), state (p.getState()),
-      strip (p), modulePanel (p),
+      strip (p), flow (p), modulePanel (p),
       macroColor (p.getState(), params::macros[0], params::macroDisplayNames[0]),
       macroSpace (p.getState(), params::macros[1], params::macroDisplayNames[1]),
       macroMotion (p.getState(), params::macros[2], params::macroDisplayNames[2]),
@@ -60,6 +60,8 @@ MagicDealrAudioProcessorEditor::MagicDealrAudioProcessorEditor (MagicDealrAudioP
     // --- cards, chamber, selected effect
     strip.onSelect = [this] (ModuleId id) { selectModule (id); };
     surface.addAndMakeVisible (strip);
+    flow.onSelect = [this] (ModuleId id) { selectModule (id); };
+    surface.addAndMakeVisible (flow);
 
     chamber.getInputs = [this]
     {
@@ -117,6 +119,7 @@ MagicDealrAudioProcessorEditor::~MagicDealrAudioProcessorEditor()
 void MagicDealrAudioProcessorEditor::selectModule (ModuleId id)
 {
     strip.setSelected (id);
+    flow.setSelected (id);
     modulePanel.setModule (id, &surface);
     chamber.setFocus ((int) info (id).group, info (id).name, fxcolours::glow (id));
 }
@@ -124,6 +127,7 @@ void MagicDealrAudioProcessorEditor::selectModule (ModuleId id)
 void MagicDealrAudioProcessorEditor::refreshAll()
 {
     strip.refresh();
+    flow.refresh();
     modulePanel.refresh();
     updatePhysics();
     refreshPresetName();
@@ -148,17 +152,17 @@ void MagicDealrAudioProcessorEditor::updatePhysics()
     p.density = amountOf (ModuleId::pitch) * juce::jlimit (-1.0f, 1.0f, value ("pit_semis") / 12.0f);
     if (processor.isModuleOn (ModuleId::breaker))
     {
-        const float flow = a.breakerFlow.load();
+        const float breakerFlow = a.breakerFlow.load();
         const float gain = a.breakerGain.load();
         const int volLane = choice ("brk_vol"), timeLane = choice ("brk_time");
         const bool gate = volLane == 4 || volLane == 6 || volLane == 7;     // trance, stutter end, chop
-        p.flow = flow;
+        p.flow = breakerFlow;
         p.squash = gate ? 0.0f : 1.0f - gain;
         p.pan = a.breakerPan.load();
         p.freeze = gate ? juce::jlimit (0.0f, 1.0f, (0.85f - gain) * 4.0f) : 0.0f;          // gate closed: frozen solid
-        if (timeLane == 3) p.freeze = juce::jmax (p.freeze, juce::jlimit (0.0f, 1.0f, 1.0f - flow * 1.6f));   // tape stop
-        p.laminar = timeLane == 1 && std::abs (flow - 0.5f) < 0.1f ? 1.0f : 0.0f;
-        p.reverse = flow < -0.5f ? 1.0f : 0.0f;
+        if (timeLane == 3) p.freeze = juce::jmax (p.freeze, juce::jlimit (0.0f, 1.0f, 1.0f - breakerFlow * 1.6f));   // tape stop
+        p.laminar = timeLane == 1 && std::abs (breakerFlow - 0.5f) < 0.1f ? 1.0f : 0.0f;
+        p.reverse = breakerFlow < -0.5f ? 1.0f : 0.0f;
     }
     p.satellites = amountOf (ModuleId::rebotes);
     p.hits = a.rebotesHits.load();
@@ -187,6 +191,8 @@ void MagicDealrAudioProcessorEditor::updatePhysics()
     // Output
     p.polarity = amountOf (ModuleId::wider);
     p.monoBass = juce::jlimit (0.0f, 1.0f, (value ("wid_monobass") - 20.0f) / 200.0f);
+    // Fragmentation: bounces throws pieces off, chaos loosens everything, sparkless breaks off crystals.
+    p.fragment = juce::jlimit (0.0f, 1.0f, 0.55f * amountOf (ModuleId::rebotes) + 0.35f * value (params::macros[3]) + 0.3f * p.sparkle);
 
     // Colours: amount x mix of each running effect, and its place in the chain.
     const auto order = processor.getOrder();
@@ -240,6 +246,7 @@ void MagicDealrAudioProcessorEditor::timerCallback()
     meter.push (a.inPeakL.exchange (0.0f), a.inPeakR.exchange (0.0f), a.outPeakL.exchange (0.0f), a.outPeakR.exchange (0.0f),
                 a.limiterReduction.load());
     strip.refresh();
+    flow.refresh();
     modulePanel.refresh();
     updatePhysics();
 
@@ -427,6 +434,11 @@ void MagicDealrAudioProcessorEditor::layout()
     row.removeFromRight (8);
     for (auto* k : { &outputKnob, &mixKnob, &inputKnob })
         k->setBounds (row.removeFromRight (84));
+
+    // Signal flow in the space between the macros and the gain stage.
+    row.removeFromLeft (22);
+    row.removeFromRight (14);
+    flow.setBounds (row.withTrimmedTop (4).withTrimmedBottom (6));
 }
 
 //==============================================================================

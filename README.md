@@ -29,8 +29,10 @@ Además: **low cut / high cut master**, latencia dinámica (solo cuentan los efe
 La interfaz está en español; los nombres de los 10 efectos y de los presets de fábrica se quedan en inglés. Los identificadores internos de los parámetros no cambian, así que la automatización y los proyectos guardados siguen funcionando.
 
 
-- **Tarjetas**: cada efecto tiene su color (ver abajo) en un borde brilloso de 1.5 px: casi apagado cuando el efecto no suena, luminoso cuando está encendido (más intenso cuanto más trabaja) o abierto en el panel central. El punto enciende o apaga el efecto; la mini perilla es su cantidad. Clic en la tarjeta para abrirla en el panel central. **Mantén presionada y arrastra** para cambiar el orden de la cadena (el audio se cruza sin clics). Clic derecho: encender, **lock from dice**, reset.
-- **Macros** (`color`, `space`, `motion`, `chaos`): cada una suma a la cantidad de varios efectos a la vez (mapa en `Resources/data/macros.json`). El anillo de acento alrededor de una perilla muestra cuánto recibe realmente el efecto.
+- **Tarjetas**: cada efecto tiene su color (ver abajo) en un borde brilloso de 1.5 px: casi apagado cuando el efecto no suena, luminoso solo cuando está encendido (más intenso cuanto más trabaja). El punto enciende o apaga el efecto; la mini perilla es su cantidad. Clic en la tarjeta para abrirla en el panel central. **Mantén presionada y arrastra** para cambiar el orden de la cadena (el audio se cruza sin clics). Clic derecho: encender, **lock from dice**, reset. Cada tarjeta muestra su **número de posición** (01–10) y, al pasar el mouse, una agarradera ⋮⋮. Un efecto **encendido** brilla con su color. Un efecto **abierto** en el panel se ve hundido, con anillo de foco y una pestaña debajo.
+- **CADENA** (abajo, entre las macros y la entrada): el flujo de señal de entrada a salida, con un punto por efecto en su color (relleno si suena, aro tenue si está apagado). Pasa el mouse para ver el nombre, clic para abrirlo y **arrastra un punto** para moverlo en la cadena. El botón **orden** ofrece órdenes por grupos (p. ej. Movimiento → Color → Espacio, con wider siempre al final) y el orden de fábrica.
+- Los menús desplegables (rejilla, modo, presets, ≡) se abren como ventanas propias, por encima de la cámara y sin que los recorte el borde del plugin.
+- **Macros** (`color`, `espacio`, `movimiento`, `caos`): cada una suma a la cantidad de varios efectos a la vez (mapa en `Resources/data/macros.json`). El anillo de acento alrededor de una perilla muestra cuánto recibe realmente el efecto.
 - **dice**: una variación nueva de los efectos encendidos y sin candado, dentro de rangos musicales.
 - **A / B** para comparar, **undo / redo** por gesto, presets por carpeta y **save** para los tuyos (`Documentos/w Dealr/Magic Dealr/Presets`, `.mdpreset`).
 - **input / mix / output** y **limit**: limitador de seguridad a −0.3 dBFS para que el feedback o el azar nunca saturen.
@@ -59,8 +61,11 @@ Lo que da calor vive en tonos cálidos, lo que da espacio en tonos fríos (más 
 
 Un solo visualizador en 3D: una sustancia de **obsidiana líquida / vidrio dicroico / ferrofluido** dentro de una cámara de contención negra. Es un **fragment shader GLSL** (OpenGL solo en ese componente) que hace raymarching de un campo de distancia con hasta 16 metaballs unidas con *smooth minimum*, más cristales, fantasmas y niebla volumétrica.
 
-- **Graves**: radio e inercia del núcleo. **Medios**: ondas orgánicas. **Agudos**: vibración fina y micro-gotas.
-- **Color**: cada efecto encendido vierte su color en el vidrio según `amount × mix`. Varios a la vez conviven como **vetas líquidas** que fluyen con la masa, en **capas según el orden de la cadena** (los primeros en el núcleo, los últimos en la piel) y con un **borde dicroico** que toma el color de las capas exteriores.
+- **La masa es un cúmulo amorfo** de 7 núcleos de tamaño parecido. Un campo *curl noise* 3D los arrastra sin parar y, además, deforma el espacio. No hay una esfera fija: el cúmulo se arremolina, se estira y cambia de forma todo el tiempo.
+- **Espectro → material y peso**: con el sub, la masa es **obsidiana/grafito** densa, lenta y viscosa, y se hunde al fondo. Con el contenido brillante es **blanco fantasma** translúcido y muy brilloso, con halo; es ligera y nerviosa y flota hacia arriba.
+- **Volumen vivo**: en silencio se contrae hasta ser muy pequeña y casi disolverse. Con nivel crece, y cada golpe o transitorio la infla con un rebote elástico. **Fragmentación** (bounces, la macro caos, sparkless): los núcleos se sueltan y la masa se parte en gotas separadas.
+- **Graves**: tamaño de los núcleos y viscosidad de la unión. **Medios**: fuerza del flujo y ondas orgánicas. **Agudos**: vibración fina y micro-gotas.
+- **Color**: cada efecto encendido vierte su color en el vidrio según `amount × mix`. En cada punto manda la veta más fuerte, así que varios colores no se mezclan en un centro lodoso. Conviven como **vetas líquidas** que fluyen con la masa, en **capas según el orden de la cadena** (los primeros en el núcleo, los últimos en la piel) y con un **borde dicroico** que toma el color de las capas exteriores.
 - **Wider**: **mitosis**. La masa se divide en dos cuerpos L/R que orbitan y crecen con su propio canal. Con **mono bass** queda un núcleo central pesado y un **puente líquido tenso** que los une.
 - **Saturation**: `tube`/`tape` hierve en **ampollas** que crecen y revientan; `diode`/`fold` saca **púas de ferrofluido** que se disparan con los agudos; `bit` se corta en **facetas** y bloques escalonados.
 - **Tape+Noise**: piel **porosa y erosionada** (micro-cráteres de ruido celular y grano), bamboleo lento (wow) y temblor rápido (flutter).
@@ -121,10 +126,14 @@ cmake --build build --config Release --target MagicDealr_VST3 MagicDealr_Standal
 |---|---|---|
 | `MAGIC_DEALR_COPY_PLUGIN` | `OFF` | Copia el `.vst3` a la carpeta del sistema al compilar. |
 | `MAGIC_DEALR_BUILD_TESTS` | `ON` | Compila `MagicDealrTests` (se ejecuta con `ctest`). |
-| `MAGIC_DEALR_BUILD_TOOLS` | `OFF` | `MagicDealrSnapshot`: renderiza la interfaz a PNG sin ventana (`--skin N --preset N --select N --scale S`, `--set sat_on=1 --set sat_mode=3`, `--chamber` solo la cámara, `--scene f.json` sus uniforms). |
+| `MAGIC_DEALR_BUILD_TOOLS` | `OFF` | `MagicDealrSnapshot`: renderiza la interfaz a PNG sin ventana (`--skin N --preset N --select N --scale S`, `--set sat_on=1 --set sat_mode=3`, `--chamber` solo la cámara, `--scene f.json` sus uniforms, `--tone sub|bright` o `--quiet` para la señal de prueba). |
 | `JUCE_DIR` | — | Usar una copia local de JUCE. |
 
 Las pruebas cubren la transparencia (null test), el aliasing de Saturation, el nivel de la histéresis, los 6 modos de Delay y el nivel del BBD, la reverb por convolución (carga, cola y nivel), que cada ley de la cámara cambie la materia y que el color de un efecto llegue al vidrio, el orden de la cadena, los fundidos de encendido, la mezcla por efecto, el reordenamiento sin clics, el limitador, la separación de bandas, macros, presets, candados, dados, A/B, undo y guardar/cargar el estado.
+
+## Arquitectura
+
+El resumen técnico (módulos DSP, orden de señal, suavizado y ganancia, cómo funciona la Cámara de Materia por dentro) está en [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md).
 
 ## Estructura
 

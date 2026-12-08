@@ -49,6 +49,7 @@ uniform vec4 uSparkCol[24];
 uniform vec4 uFx[10];
 uniform float uFxLayer[10];
 uniform vec4 uFxMix;    // average colour of the running effects, presence
+uniform vec4 uMatter;   // spectral brightness (0 sub / obsidian ... 1 bright / ghost white), curl warp, -, -
 uniform vec3 uGhostCol;
 uniform vec3 uMistCol;
 uniform vec3 uShardCol;
@@ -145,6 +146,12 @@ vec3 warp (vec3 p)
     p.x /= 1.0 + 0.75 * uFlow.y;                                // half-time: drawn out...
     p.x += uFlow.y * 0.07 * sin (p.y * 16.0 + t * 1.5);         // ...into sliding laminar sheets
     p.xz = rot (p.xz, uFlow.z * 1.8 * p.y);                     // reverse: the flow twists back
+    // Constant flow of the substance: a cheap curl-like field of nested sines bends space, so the cluster
+    // never settles into a round shape.
+    float cw = uMatter.y;
+    p += cw * 0.13 * vec3 (sin (p.y * 2.1 + t * 0.71 + sin (p.z * 1.3 + t * 0.43)),
+                           sin (p.z * 1.9 - t * 0.63 + sin (p.x * 1.7 - t * 0.29)),
+                           sin (p.x * 2.3 + t * 0.52 + sin (p.y * 1.1 - t * 0.37)));
     p.x += uSurf2.w * 0.14 * sin (p.y * 1.8 + t * 0.9);         // tape wow: slow jelly wobble
     p.y += uSurf2.w * 0.07 * sin (p.x * 1.4 - t * 0.7);
     return p;
@@ -272,7 +279,9 @@ void main()
 
     vec3 ro = vec3 (0.0, 0.0, -4.2);
     vec3 rd = normalize (vec3 (uv * 0.62, 1.0));
-    vec3 glowCol = mix (uAccent, uFxMix.rgb, uFxMix.w);
+    float br = uMatter.x;
+    vec3 ghostWhite = vec3 (0.90, 0.93, 1.0);
+    vec3 glowCol = mix (mix (uAccent * 0.5, ghostWhite, br), uFxMix.rgb, uFxMix.w * 0.7);
 
     vec3 col = vec3 (0.0015, 0.0015, 0.0024);
     col += glowCol * 0.02 * exp (-3.0 * dot (uv, uv));
@@ -339,10 +348,12 @@ void main()
         float fres = 0.04 + 0.96 * pow (1.0 - ndv, 5.0);
         vec3 r = reflect (rd, n);
 
-        // Colours of the running effects, living together inside the glass: liquid veins that flow
-        // with the mass, layered by their place in the chain (first effects deep in the core, last on the skin).
-        vec3 fxCol = uAccent;
-        vec3 rimCol = uAccent;
+        // Colours of the running effects. They never average into mud: every point shows the DOMINANT
+        // effect (a sharp softmax over the vein strengths), as liquid veins that flow with the mass, and the
+        // rim shows the outer layers of the chain (dichroic Fresnel). The centre keeps the base material.
+        vec3 veinCol = vec3 (1.0);
+        vec3 rimCol = vec3 (1.0);
+        float veinAmt = 0.0;
         float pres = 0.0;
         if (uFxMix.w > 0.001)
         {
@@ -358,23 +369,24 @@ void main()
                 {
                     float fi = float (i);
                     vec3 dir = normalize (vec3 (sin (fi * 2.4 + 1.0), cos (fi * 1.7 + 0.3), sin (fi * 3.1 + 2.0)));
-                    float s = sin (dot (q, dir) * 3.4 + 1.6 * sin (dot (q.yzx, dir.zxy) * 2.3 + uTime * 0.5 + fi) + uTime * (0.35 + 0.05 * fi) + fi * 1.9);
-                    float vein = smoothstep (0.25, 0.95, s);
-                    float layer = clamp (1.0 - abs ((1.0 - ndv) - uFxLayer[i]) * 2.2, 0.0, 1.0);
-                    float w = f.w * (0.15 + vein + 0.8 * layer);
+                    float sv = sin (dot (q, dir) * 3.4 + 1.6 * sin (dot (q.yzx, dir.zxy) * 2.3 + uTime * 0.5 + fi) + uTime * (0.35 + 0.05 * fi) + fi * 1.9);
+                    float vein = smoothstep (0.35, 0.95, sv) * f.w;
+                    float w = exp (12.0 * vein);
                     acc += f.rgb * w;
                     wsum += w;
-                    float wr = f.w * (0.1 + uFxLayer[i] * uFxLayer[i] + 0.5 * (1.0 - vein));
+                    veinAmt = max (veinAmt, vein);
+                    float layer = uFxLayer[i];
+                    float wr = exp (8.0 * f.w * (0.2 + layer * layer));
                     accRim += f.rgb * wr;
                     wRim += wr;
                 }
             }
-            fxCol = acc / max (wsum, 0.0001);
+            veinCol = acc / max (wsum, 0.0001);
             rimCol = accRim / max (wRim, 0.0001);
             pres = uFxMix.w;
         }
         {
-            // Bodies with a colour of their own (rebotes droplets, the wider bodies).
+            // Bodies with a colour of their own (bounces droplets, the wider bodies).
             vec3 wp = warp (p);
             vec3 bc = vec3 (0.0);
             float bs = 0.0;
@@ -394,18 +406,20 @@ void main()
             if (bs > 0.001)
             {
                 float m = clamp (bs / max (bw, 0.0001), 0.0, 1.0);
-                fxCol = mix (fxCol, bc / bs, m);
-                rimCol = mix (rimCol, bc / bs, m * 0.7);
+                veinCol = mix (veinCol, bc / bs, m);
+                veinAmt = max (veinAmt, m * 0.85);
                 pres = max (pres, m);
             }
         }
-        if (mat > 0.5) { fxCol = uShardCol; rimCol = uShardCol; pres = 1.0; }
+        if (mat > 0.5) { veinCol = uShardCol; rimCol = uShardCol; veinAmt = 0.9; pres = 1.0; }
 
+        // Base material from the spectrum: obsidian / graphite for sub-heavy sound, ghost white for bright sound.
         float film = ndv * 1.7 + 0.3 * sin (dot (p, vec3 (2.1, 1.7, 1.3)) + uTime * 0.35) + uBands.w * 0.6 + uHeat * 0.4;
         vec3 irid = 0.5 + 0.5 * cos (6.28318 * (film + vec3 (0.0, 0.33, 0.67)));
-        vec3 base = mix (uAccent, fxCol, pres);
-        vec3 dich = mix (base, rimCol, pres * smoothstep (0.15, 0.85, 1.0 - ndv));   // dichroic: the rim turns to the outer layers
-        vec3 tint = mix (dich, irid * 0.85, uAir.y * (1.0 - 0.55 * pres));
+        vec3 obsidian = vec3 (0.010, 0.010, 0.013) + uAccent * 0.012;
+        vec3 body = mix (obsidian, ghostWhite, br);
+        vec3 refl = mix (vec3 (0.62, 0.64, 0.7), vec3 (1.0), br);
+        refl = mix (refl, irid, uAir.y * 0.6);
 
         vec3 L1 = normalize (vec3 (-0.55, 0.75, -0.45));
         vec3 L2 = normalize (vec3 (0.85, 0.15, -0.35));
@@ -415,14 +429,20 @@ void main()
                   + 0.25 * pow (max (r2, 0.0), 12.0) + 0.8 * smoothstep (0.95, 0.985, r2);
 
         vec3 c = vec3 (0.002, 0.002, 0.004);
-        c += base * (0.03 + 0.25 * uBands.w) * pow (ndv, 4.0) * 0.5;
-        c += tint * env * fres * 2.6;
-        c += tint * 0.35 * pow (1.0 - ndv, 3.0);
-        c += fxCol * pres * (0.05 + 0.3 * uBands.w + 0.3 * uSurf2.z) * pow (ndv, 2.5);    // light inside the glass
+        c += body * (0.03 + 0.2 * uBands.w) * pow (ndv, 3.0);
+        c += refl * env * fres * mix (2.0, 3.4, br);
+        c += refl * pow (1.0 - ndv, 3.0) * mix (0.12, 0.7, br);
+        c += ghostWhite * br * (0.05 + 0.45 * uBands.w + 0.25 * uSurf2.z) * pow (ndv, 1.4);      // translucent, luminous body
         float sp = smoothstep (0.985 + 0.008 * uSurf2.z, 0.995, r1) * 4.0 + smoothstep (0.99, 0.997, r2) * 2.0;
-        c += vec3 (1.0) * sp * (1.0 - 0.6 * uSurf2.y) * (1.0 + uSurf2.z);
+        c += vec3 (1.0) * sp * (1.0 - 0.6 * uSurf2.y) * (1.0 + uSurf2.z) * mix (0.7, 1.6, br);
+        if (pres > 0.001)
+        {
+            c += veinCol * veinAmt * (0.16 + 0.6 * uBands.w + 0.2 * uSurf2.z) * mix (1.0, 0.55, br);     // glowing veins
+            c = mix (c, c * (0.3 + veinCol * 1.2), veinAmt * 0.5 * br);                                  // on ghost white: a stain
+            c += rimCol * pres * pow (1.0 - ndv, 2.2) * 0.85;                                             // dichroic rim
+        }
         c += vec3 (1.0, 0.42, 0.12) * uHeat * (0.02 + 0.7 * pow (1.0 - ndv, 3.0)) * (0.5 + uBands.w);
-        c += base * uSurf2.y * 0.05 * (0.3 + 0.7 * max (dot (n, L1), 0.0));
+        c += mix (body, vec3 (0.5), 0.5) * uSurf2.y * 0.05 * (0.3 + 0.7 * max (dot (n, L1), 0.0));
         if (hash13 (cell + 7.0) > 0.994) c += vec3 (0.5) * uSurf2.y * max (dot (n, L1), 0.0);
         c = mix (c, c * vec3 (0.8, 0.95, 1.15) + vec3 (0.03, 0.05, 0.08) * (0.3 + fres), uFlow.x * 0.7);   // frozen solid: ice
         if (mat > 0.5) c += uShardCol * (0.2 + 0.8 * fres);
@@ -432,7 +452,7 @@ void main()
     }
 
     float halo = exp (-max (minD, 0.0) * 5.0);
-    if (! hit) col += glowCol * halo * (0.04 + 0.4 * uAir.x);
+    if (! hit) col += glowCol * halo * (0.035 + 0.22 * br + 0.4 * uAir.x);
     col += uMistCol * mistAcc * (0.8 + 1.4 * uFlow.w);
     if (uFlow.w > 0.001 && mistAcc > 0.02 && hash12 (floor (frag * 0.5)) > 0.985) col += vec3 (0.6) * uFlow.w * min (mistAcc * 4.0, 1.0);
     col += uGhostCol * ghostAcc * uGrav.w * 1.6;
@@ -601,6 +621,14 @@ namespace
             p.x /= 1.0f + 0.75f * s.laminar;
             p.x += s.laminar * 0.07f * std::sin (p.y * 16.0f + t * 1.5f);
             rot (p.x, p.z, s.reverse * 1.8f * p.y);
+            const float cw = s.warp;
+            if (cw > 0.0f)
+            {
+                const V3 d (std::sin (p.y * 2.1f + t * 0.71f + std::sin (p.z * 1.3f + t * 0.43f)),
+                            std::sin (p.z * 1.9f - t * 0.63f + std::sin (p.x * 1.7f - t * 0.29f)),
+                            std::sin (p.x * 2.3f + t * 0.52f + std::sin (p.y * 1.1f - t * 0.37f)));
+                p = p + d * (cw * 0.13f);
+            }
             p.x += s.wow * 0.14f * std::sin (p.y * 1.8f + t * 0.9f);
             p.y += s.wow * 0.07f * std::sin (p.x * 1.4f - t * 0.7f);
             return p;
@@ -716,7 +744,8 @@ namespace
 
             const V3 ro (0.0f, 0.0f, -4.2f);
             const V3 rd = normalize (V3 (ux * 0.62f, uy * 0.62f, 1.0f));
-            const V3 glowCol = mix3 (accent, fxMix, s.fxPresence);
+            const V3 ghostWhite (0.90f, 0.93f, 1.0f);
+            const V3 glowCol = mix3 (mix3 (accent * 0.5f, ghostWhite, s.brightness), fxMix, s.fxPresence * 0.7f);
 
             V3 col (0.0015f, 0.0015f, 0.0024f);
             col += glowCol * (0.02f * std::exp (-3.0f * (ux * ux + uy * uy)));
@@ -777,8 +806,8 @@ namespace
                 const float fres = 0.04f + 0.96f * std::pow (1.0f - ndv, 5.0f);
                 const V3 r = reflect (rd, n);
 
-                V3 fxCol = accent, rimCol = accent;
-                float pres = 0.0f;
+                V3 veinCol (1.0f), rimCol (1.0f);
+                float veinAmt = 0.0f, pres = 0.0f;
                 if (s.fxPresence > 0.001f)
                 {
                     V3 acc, accRim;
@@ -792,17 +821,17 @@ namespace
                         const V3 dir = normalize (V3 (std::sin (fi * 2.4f + 1.0f), std::cos (fi * 1.7f + 0.3f), std::sin (fi * 3.1f + 2.0f)));
                         const float sv = std::sin (dot (q, dir) * 3.4f + 1.6f * std::sin (dot (V3 (q.y, q.z, q.x), V3 (dir.z, dir.x, dir.y)) * 2.3f + s.time * 0.5f + fi)
                                                    + s.time * (0.35f + 0.05f * fi) + fi * 1.9f);
-                        const float vein = smoothstep (0.25f, 0.95f, sv);
-                        const float layerPos = s.fxLayer[(size_t) i];
-                        const float layer = clampf (1.0f - std::abs ((1.0f - ndv) - layerPos) * 2.2f, 0.0f, 1.0f);
-                        const float w = f[3] * (0.15f + vein + 0.8f * layer);
+                        const float vein = smoothstep (0.35f, 0.95f, sv) * f[3];
+                        const float w = std::exp (12.0f * vein);
                         acc += V3 (f) * w;
                         wsum += w;
-                        const float wr = f[3] * (0.1f + layerPos * layerPos + 0.5f * (1.0f - vein));
+                        veinAmt = std::max (veinAmt, vein);
+                        const float layer = s.fxLayer[(size_t) i];
+                        const float wr = std::exp (8.0f * f[3] * (0.2f + layer * layer));
                         accRim += V3 (f) * wr;
                         wRim += wr;
                     }
-                    fxCol = acc * (1.0f / std::max (wsum, 0.0001f));
+                    veinCol = acc * (1.0f / std::max (wsum, 0.0001f));
                     rimCol = accRim * (1.0f / std::max (wRim, 0.0001f));
                     pres = s.fxPresence;
                 }
@@ -823,19 +852,22 @@ namespace
                     if (bs > 0.001f)
                     {
                         const float m = clampf (bs / std::max (bw, 0.0001f), 0.0f, 1.0f);
-                        fxCol = mix3 (fxCol, bc * (1.0f / bs), m);
-                        rimCol = mix3 (rimCol, bc * (1.0f / bs), m * 0.7f);
+                        veinCol = mix3 (veinCol, bc * (1.0f / bs), m);
+                        veinAmt = std::max (veinAmt, m * 0.85f);
                         pres = std::max (pres, m);
                     }
                 }
-                if (mat > 0.5f) { fxCol = shardCol; rimCol = shardCol; pres = 1.0f; }
+                if (mat > 0.5f) { veinCol = shardCol; rimCol = shardCol; veinAmt = 0.9f; pres = 1.0f; }
 
+                const float br = s.brightness;
+                const V3 ghostWhite (0.90f, 0.93f, 1.0f);
                 const float film = ndv * 1.7f + 0.3f * std::sin (dot (p, V3 (2.1f, 1.7f, 1.3f)) + s.time * 0.35f) + s.level * 0.6f + s.heat * 0.4f;
                 const V3 irid (0.5f + 0.5f * std::cos (6.28318f * film), 0.5f + 0.5f * std::cos (6.28318f * (film + 0.33f)),
                                0.5f + 0.5f * std::cos (6.28318f * (film + 0.67f)));
-                const V3 base = mix3 (accent, fxCol, pres);
-                const V3 dich = mix3 (base, rimCol, pres * smoothstep (0.15f, 0.85f, 1.0f - ndv));
-                const V3 tint = mix3 (dich, irid * 0.85f, s.iridescence * (1.0f - 0.55f * pres));
+                const V3 obsidian = V3 (0.010f, 0.010f, 0.013f) + accent * 0.012f;
+                const V3 body = mix3 (obsidian, ghostWhite, br);
+                V3 refl = mix3 (V3 (0.62f, 0.64f, 0.7f), V3 (1.0f), br);
+                refl = mix3 (refl, irid, s.iridescence * 0.6f);
 
                 const V3 L1 = normalize (V3 (-0.55f, 0.75f, -0.45f));
                 const V3 L2 = normalize (V3 (0.85f, 0.15f, -0.35f));
@@ -844,14 +876,20 @@ namespace
                                 + 0.25f * std::pow (std::max (r2, 0.0f), 12.0f) + 0.8f * smoothstep (0.95f, 0.985f, r2);
 
                 V3 c (0.002f, 0.002f, 0.004f);
-                c += base * ((0.03f + 0.25f * s.level) * std::pow (ndv, 4.0f) * 0.5f);
-                c += tint * (env * fres * 2.6f);
-                c += tint * (0.35f * std::pow (1.0f - ndv, 3.0f));
-                c += fxCol * (pres * (0.05f + 0.3f * s.level + 0.3f * s.tension) * std::pow (ndv, 2.5f));
+                c += body * ((0.03f + 0.2f * s.level) * std::pow (ndv, 3.0f));
+                c += refl * (env * fres * mixf (2.0f, 3.4f, br));
+                c += refl * (std::pow (1.0f - ndv, 3.0f) * mixf (0.12f, 0.7f, br));
+                c += ghostWhite * (br * (0.05f + 0.45f * s.level + 0.25f * s.tension) * std::pow (ndv, 1.4f));
                 const float sp = smoothstep (0.985f + 0.008f * s.tension, 0.995f, r1) * 4.0f + smoothstep (0.99f, 0.997f, r2) * 2.0f;
-                c += V3 (sp * (1.0f - 0.6f * s.frost) * (1.0f + s.tension));
+                c += V3 (sp * (1.0f - 0.6f * s.frost) * (1.0f + s.tension) * mixf (0.7f, 1.6f, br));
+                if (pres > 0.001f)
+                {
+                    c += veinCol * (veinAmt * (0.16f + 0.6f * s.level + 0.2f * s.tension) * mixf (1.0f, 0.55f, br));
+                    c = mix3 (c, c * (V3 (0.3f) + veinCol * 1.2f), veinAmt * 0.5f * br);
+                    c += rimCol * (pres * std::pow (1.0f - ndv, 2.2f) * 0.85f);
+                }
                 c += V3 (1.0f, 0.42f, 0.12f) * (s.heat * (0.02f + 0.7f * std::pow (1.0f - ndv, 3.0f)) * (0.5f + s.level));
-                c += base * (s.frost * 0.05f * (0.3f + 0.7f * std::max (dot (n, L1), 0.0f)));
+                c += mix3 (body, V3 (0.5f), 0.5f) * (s.frost * 0.05f * (0.3f + 0.7f * std::max (dot (n, L1), 0.0f)));
                 if (hash13 (cell + V3 (7.0f)) > 0.994f) c += V3 (0.5f * s.frost * std::max (dot (n, L1), 0.0f));
                 c = mix3 (c, c * V3 (0.8f, 0.95f, 1.15f) + V3 (0.03f, 0.05f, 0.08f) * (0.3f + fres), s.freeze * 0.7f);
                 if (mat > 0.5f) c += shardCol * (0.2f + 0.8f * fres);
@@ -861,7 +899,7 @@ namespace
             }
 
             const float halo = std::exp (-std::max (minD, 0.0f) * 5.0f);
-            if (! hit) col += glowCol * (halo * (0.04f + 0.4f * s.fog));
+            if (! hit) col += glowCol * (halo * (0.035f + 0.22f * s.brightness + 0.4f * s.fog));
             col += mistCol * (mistAcc * (0.8f + 1.4f * s.mistFrozen));
             if (s.mistFrozen > 0.001f && mistAcc > 0.02f && hash12 (std::floor (fx * 0.5f), std::floor (fy * 0.5f)) > 0.985f)
                 col += V3 (0.6f * s.mistFrozen * std::min (mistAcc * 4.0f, 1.0f));

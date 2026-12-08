@@ -61,6 +61,7 @@ public:
         // Output
         float polarity = 0.0f;    // wider: the mass divides into two bodies, left and right
         float monoBass = 0.0f;    // wider mono bass: a heavy centre and a tense bridge hold the bodies
+        float fragment = 0.0f;    // bounces, chaos, sparkless: the cluster loosens and breaks into separate blobs
 
         /** How much of each effect's colour goes into the matter (amount x mix, 0 when off) and its
             position in the chain (0 = first). */
@@ -125,6 +126,12 @@ private:
     float sLevelL = 0.0f, sLevelR = 0.0f, sFreeze = 0.0f, sLaminar = 0.0f, sReverse = 0.0f, sTension = 0.0f;
     float sWow = 0.0f, sFlutter = 0.0f, sPores = 0.0f, sHeat = 0.0f, sMono = 0.0f, sFog = 0.0f, sGhosts = 0.0f;
     float orbit = 0.0f, realTime = 0.0f, shardAccumulator = 0.0f;
+    // The mass: a cluster of similar nuclei carried by a curl flow, its overall volume on a spring
+    // (shrinks in silence, blows up on hits), its material from the spectrum (obsidian ... ghost white).
+    struct Nucleus { float x = 0.0f, y = 0.0f, z = 0.0f, vx = 0.0f, vy = 0.0f, vz = 0.0f, size = 1.0f, phase = 0.0f; };
+    std::array<Nucleus, matter::ball::clusterSize> nuclei;
+    float sBright = 0.4f, massScale = 0.4f, massVel = 0.0f, levelFast = 0.0f, levelSlow = 0.0f;
+    float sFragment = 0.0f, density = 0.0f, massRadius = 0.5f;
     std::array<float, 10> sColour {};
     float coreX = 0.0f, coreY = 0.0f, coreVX = 0.0f, coreVY = 0.0f;
     float sparkAccumulator = 0.0f, dustAccumulator = 0.0f;

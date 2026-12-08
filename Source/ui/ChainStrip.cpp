@@ -137,11 +137,19 @@ void ModuleCard::paint (juce::Graphics& g)
     const auto hue = fxcolours::forSkin (id);                              // readable tone: light, label
     const auto edgeHue = lightSkin ? fxcolours::ink (id) : fxcolours::glow (id);
 
-    // How lit the card is: on (by how hard the effect works) or open in the panel.
-    const float onLight = glow * (0.62f + 0.38f * juce::jlimit (0.0f, 1.0f, shownAmount));
-    const float lit = juce::jlimit (0.0f, 1.0f, juce::jmax (onLight + 0.25f * selGlow * glow, 0.55f * selGlow));
+    // ON only drives the colour glow (by how hard the effect works); SELECTED has its own, neutral language
+    // (pressed-in card, focus ring, tab), so an unselected card never looks "more open" than the open one.
+    const float lit = juce::jlimit (0.0f, 1.0f, glow * (0.62f + 0.38f * juce::jlimit (0.0f, 1.0f, shownAmount)));
 
-    CustomLookAndFeel::drawRaised (g, r, radius, dragging ? 0.9f : 0.5f);
+    // Selected: a focus ring around the card (drawn before it, in the shadow margin).
+    if (selGlow > 0.01f)
+    {
+        g.setColour (colours::text.withAlpha (0.55f * selGlow));
+        g.drawRoundedRectangle (r.expanded (3.5f), radius + 3.5f, 1.4f);
+    }
+
+    if (selGlow > 0.5f && ! dragging) CustomLookAndFeel::drawInset (g, r, radius);
+    else CustomLookAndFeel::drawRaised (g, r, radius, dragging ? 0.9f : 0.5f);
 
     if (glow > 0.01f)
     {
@@ -179,7 +187,7 @@ void ModuleCard::paint (juce::Graphics& g)
     // Name and group
     auto textArea = r.withTrimmedLeft (36.0f).withTrimmedRight (58.0f);
     const auto nameColour = on ? colours::textDim.interpolatedWith (hue, juce::jlimit (0.0f, 1.0f, 0.35f + 0.65f * lit))
-                               : colours::textDim.interpolatedWith (hue, 0.45f * selGlow);
+                               : colours::textDim.interpolatedWith (colours::text, 0.6f * selGlow);
     g.setColour (nameColour);
     g.setFont (cardFont (*this, 15.0f, on ? CustomLookAndFeel::Weight::Medium : CustomLookAndFeel::Weight::Regular));
     g.drawText (info (id).name, textArea.withY (r.getY() + 9.0f).withHeight (20.0f), juce::Justification::centredLeft, true);
@@ -189,6 +197,30 @@ void ModuleCard::paint (juce::Graphics& g)
 
     if (locked)
         glyphs::lock (g, juce::Rectangle<float> (10.0f, 12.0f).withCentre ({ r.getRight() - 64.0f, r.getCentreY() }), true, colours::textDim);
+
+    // Place in the chain, and a grip that appears on hover (hold and drag to reorder).
+    if (slot >= 0)
+    {
+        g.setColour ((selected ? colours::text : colours::textFaint).withAlpha (selected ? 0.9f : 0.75f));
+        g.setFont (cardFont (*this, 9.5f, CustomLookAndFeel::Weight::Medium));
+        g.drawText (juce::String (slot + 1).paddedLeft ('0', 2), juce::Rectangle<float> (24.0f, 12.0f).withPosition (r.getX() + 9.0f, r.getY() + 4.0f),
+                    juce::Justification::centredLeft, false);
+    }
+    if (hovered || dragging)
+    {
+        g.setColour (colours::textDim.withAlpha (dragging ? 0.9f : 0.6f));
+        for (int row = 0; row < 3; ++row)
+            for (int col = 0; col < 2; ++col)
+                g.fillEllipse (r.getX() + 4.0f + (float) col * 3.6f, r.getBottom() - 19.0f + (float) row * 4.2f, 2.0f, 2.0f);
+    }
+
+    // Selected: a short tab in the effect's colour under the card.
+    if (selGlow > 0.01f)
+    {
+        const auto tab = juce::Rectangle<float> (28.0f * selGlow, 3.0f).withCentre ({ r.getCentreX(), r.getBottom() + 5.5f });
+        g.setColour (hue.withAlpha (0.9f * selGlow));
+        g.fillRoundedRectangle (tab, 1.5f);
+    }
 }
 
 void ModuleCard::drawGlossyEdge (juce::Graphics& g, juce::Rectangle<float> r, float radius, juce::Colour hue, float lit, bool lightSkin)
@@ -390,6 +422,7 @@ void ChainStrip::layoutTargets (const std::array<int, numModules>& o)
     {
         auto& c = *cards[(size_t) o[(size_t) s]];
         c.targetPos = slotBounds (s).expanded (shadowPad).getPosition().toFloat();
+        c.setSlot (s);   // numbers follow the preview while a card is dragged
     }
 }
 

@@ -86,7 +86,9 @@ void MatterVisualizer::advance (double seconds, int steps)
 void MatterVisualizer::step (float dt)
 {
     realTime += dt;
-    const float heavy = juce::jmax (0.0f, -sDensity), light = juce::jmax (0.0f, sDensity);
+    // Gravity of the substance: pitch, plus the spectrum (sub-heavy sinks, bright floats).
+    density = juce::jlimit (-1.0f, 1.0f, sDensity + (sBright - 0.45f) * 1.1f);
+    const float heavy = juce::jmax (0.0f, -density), light = juce::jmax (0.0f, density);
 
     // Breaker freezes solid at once and thaws a little slower; the other laws ease in.
     sFreeze  = follow (sFreeze,  physics.freeze,  dt, 0.012f, 0.25f);
@@ -126,6 +128,28 @@ void MatterVisualizer::step (float dt)
     sPan = follow (sPan, physics.pan, dt, 0.06f, 0.06f);
     sSquash = follow (sSquash, physics.squash, dt, 0.03f, 0.08f);
     sPolarity = follow (sPolarity, physics.polarity, dt, 0.35f, 0.35f);
+    sFragment = follow (sFragment, physics.fragment, dt, 0.25f, 0.5f);
+
+    // Spectral brightness from the band balance (a cheap centroid): 0 sub-heavy ... 1 bright.
+    {
+        const float sum = in.low + in.mid + in.high;
+        const float raw = sum > 1.0e-3f ? (0.1f * in.low + 0.55f * in.mid + 1.0f * in.high) / sum : 0.3f;
+        const float target = in.level > 0.01f ? juce::jlimit (0.0f, 1.0f, (raw - 0.22f) / 0.55f) : 0.35f;
+        sBright = follow (sBright, target, dt, 0.25f, 0.4f);
+    }
+
+    // Volume on a spring: tiny and contracted in silence, big with level, kicked outwards by every
+    // transient (fast envelope above the slow one), with an elastic overshoot. Heavy matter is slower.
+    {
+        levelFast = follow (levelFast, in.level, dt, 0.004f, 0.06f);
+        levelSlow = follow (levelSlow, in.level, dt, 0.15f, 0.45f);
+        const float onset = juce::jmax (0.0f, levelFast - levelSlow * 1.1f);
+        const float target = 0.3f + 1.2f * std::pow (juce::jlimit (0.0f, 1.0f, sLevel), 0.6f) + 0.25f * sSquash;
+        const float k = 70.0f * (1.0f - 0.45f * heavy + 0.4f * light) * (1.0f - 0.95f * sFreeze);
+        const float damp = 2.0f * std::sqrt (k) * 0.32f;
+        massVel += ((target - massScale) * k - massVel * damp) * dt + onset * 22.0f * (1.0f - sFreeze);
+        massScale = juce::jlimit (0.15f, 2.3f, massScale + massVel * dt);
+    }
     sDensity = follow (sDensity, physics.density, dt, 0.4f, 0.4f);
     orbit += dt * (0.25f + 0.5f * sLevel) * sPolarity;
 
@@ -141,7 +165,7 @@ void MatterVisualizer::step (float dt)
     // floor and slows it; pitch up lifts it and makes it twitch. Tape wow sways it like a slow pendulum.
     {
         float tx = sPan * 0.9f + sWow * 0.28f * std::sin (time * 0.9f) + sFlutter * 0.035f * std::sin (realTime * 23.0f);
-        float ty = (sDensity < 0.0f ? sDensity * 0.62f : sDensity * 0.5f) - sSquash * 0.15f + 0.05f * std::sin (time * 0.8f)
+        float ty = (density < 0.0f ? density * 0.62f : density * 0.5f) - sSquash * 0.15f + 0.05f * std::sin (time * 0.8f)
                  + sFlutter * 0.03f * std::cos (realTime * 19.0f);
         tx += light * 0.07f * std::sin (realTime * 17.3f) * std::sin (realTime * 5.1f);
         ty += light * 0.06f * std::cos (realTime * 13.1f);
@@ -153,6 +177,76 @@ void MatterVisualizer::step (float dt)
         coreY += coreVY * dt * (1.0f - sFreeze);
     }
     recordTrail (dt);
+
+    // The nuclei: each wants its place around the centre (a slowly turning arrangement whose spread
+    // grows with fragmentation and in silence), is carried by a curl flow (divergence-free, so it swirls
+    // instead of collapsing), and keeps a little distance from the others. Split by wider, they gather
+    // around the left and right bodies.
+    {
+        constexpr int n = matter::ball::clusterSize;
+        const float quiet = 1.0f - juce::jlimit (0.0f, 1.0f, sLevel * 8.0f);
+        const float r0 = 0.42f * massScale;
+        const float spread = r0 * (0.55f + 1.3f * sFragment + 0.6f * quiet);
+        const float cohesion = 14.0f * (1.0f - 0.7f * sFragment) * (1.0f - 0.97f * sFreeze) + 1.0f;
+        const float curlAmt = (0.25f + 0.6f * sMid + 0.8f * light - 0.15f * heavy + 0.7f * sFragment) * (1.0f - sFreeze);
+        const float turn = time * (0.18f + 0.25f * sMid);
+        const float sep = 0.12f + 1.2f * sPolarity;
+        const float sway = 0.55f * std::sin (orbit);
+        for (int i = 0; i < n; ++i)
+        {
+            auto& nu = nuclei[(size_t) i];
+            // Home: 0 at the centre, the others on a Fibonacci sphere, turning about the vertical axis.
+            float hx = 0.0f, hy = 0.0f, hz = 0.0f;
+            if (i > 0)
+            {
+                const float t = ((float) i - 0.5f) / (float) (n - 1);
+                const float yy = 1.0f - 2.0f * t, rr = std::sqrt (juce::jmax (0.0f, 1.0f - yy * yy));
+                const float a = (float) i * 2.39996f + turn;
+                hx = std::cos (a) * rr; hy = yy * 0.8f; hz = std::sin (a) * rr;
+            }
+            float cx = coreX, cy = coreY, cz = 0.0f;
+            if (sPolarity > 0.02f)
+            {
+                const float dir = (i % 2 == 0) ? 1.0f : -1.0f;      // even nuclei go right, odd ones left
+                cx += dir * sep * std::cos (sway) * sPolarity;
+                cz += dir * sep * std::sin (sway) * 0.8f * sPolarity;
+            }
+            const float tx = cx + hx * spread, ty = cy + hy * spread, tz = cz + hz * spread * 0.8f;
+
+            // Curl of A = (sin(1.3y + .7t), sin(1.1z + .5t), sin(1.7x + .6t)) + a second, finer octave.
+            const float px = nu.x * 1.6f, py = nu.y * 1.6f, pz = nu.z * 1.6f;
+            const float vx = -1.1f * std::cos (1.1f * pz + 0.5f * time) - 0.6f * std::cos (2.3f * pz - 0.9f * time + 1.0f);
+            const float vy = -1.7f * std::cos (1.7f * px + 0.6f * time) - 0.5f * std::cos (2.9f * px + 0.8f * time + 2.0f);
+            const float vz = -1.3f * std::cos (1.3f * py + 0.7f * time) - 0.7f * std::cos (2.1f * py - 0.7f * time + 0.5f);
+
+            float fx = (tx - nu.x) * cohesion + vx * curlAmt * 2.2f;
+            float fy = (ty - nu.y) * cohesion + vy * curlAmt * 2.2f;
+            float fz = (tz - nu.z) * cohesion + vz * curlAmt * 2.2f;
+            for (int j = 0; j < n; ++j)
+            {
+                if (j == i) continue;
+                const auto& o = nuclei[(size_t) j];
+                const float dx = nu.x - o.x, dy = nu.y - o.y, dz = nu.z - o.z;
+                const float d2 = dx * dx + dy * dy + dz * dz + 1.0e-4f;
+                const float minD = r0 * 0.9f;
+                if (d2 < minD * minD)
+                {
+                    const float push = (minD - std::sqrt (d2)) * 20.0f;
+                    const float inv = 1.0f / std::sqrt (d2);
+                    fx += dx * inv * push; fy += dy * inv * push; fz += dz * inv * push;
+                }
+            }
+            const float damp = 6.0f * (1.0f + 1.2f * heavy);
+            nu.vx += (fx - nu.vx * damp) * dt;
+            nu.vy += (fy - nu.vy * damp) * dt;
+            nu.vz += (fz - nu.vz * damp) * dt;
+            const float move = 1.0f - sFreeze;
+            nu.x += nu.vx * dt * move; nu.y += nu.vy * dt * move; nu.z += nu.vz * dt * move;
+            nu.phase += dt * (0.3f + 0.2f * (float) i);
+            nu.size = 0.88f + 0.22f * std::sin (nu.phase + (float) i * 1.3f) + 0.15f * sMid * std::sin (time * 2.1f + (float) i);
+        }
+        massRadius = r0 * 1.6f + spread * 0.5f;
+    }
 
     // Rebotes: every hit throws a droplet off the core. It flies with its own speed, hits the chamber
     // walls elastically (squashing flat on impact, stretching in flight), then comes home or dissolves.
@@ -278,7 +372,7 @@ void MatterVisualizer::spawnDroplet()
     {
         if (d.alive) continue;
         const float ang = random.nextFloat() * juce::MathConstants<float>::twoPi;
-        const float coreR = 0.5f + 0.22f * sLow;
+        const float coreR = massRadius;
         const float sign = flowRate < -0.05f ? -1.0f : 1.0f;
         d = Ball();
         d.alive = true;
@@ -300,7 +394,7 @@ void MatterVisualizer::spawnShard()
     for (auto& sh : shards)
     {
         if (sh.alive) continue;
-        const float coreR = 0.5f + 0.22f * sLow;
+        const float coreR = massRadius;
         const float side = random.nextBool() ? 1.0f : -1.0f;
         const float a = random.nextFloat() * juce::MathConstants<float>::twoPi;
         sh.alive = true;
@@ -322,7 +416,7 @@ void MatterVisualizer::spawnSpark (int kind)
         if (s.alive) continue;
         s.alive = true;
         s.kind = kind;
-        const float coreR = 0.5f + 0.22f * sLow;
+        const float coreR = massRadius;
         const float a = random.nextFloat() * juce::MathConstants<float>::twoPi;
         const float b = (random.nextFloat() - 0.5f) * juce::MathConstants<float>::pi;
         const float dx = std::cos (a) * std::cos (b), dy = std::sin (b), dz = std::sin (a) * std::cos (b);
@@ -369,7 +463,9 @@ void MatterVisualizer::buildScene()
     linear (colours::accent, sc.accent);
     sc.low = sLow; sc.mid = sMid; sc.high = sHigh; sc.level = sLevel;
 
-    const float heavy = juce::jmax (0.0f, -sDensity), light = juce::jmax (0.0f, sDensity);
+    const float heavy = juce::jmax (0.0f, -density), light = juce::jmax (0.0f, density);
+    sc.brightness = sBright;
+    sc.warp = juce::jlimit (0.0f, 1.6f, (0.45f + 0.5f * sMid + 0.4f * light + 0.6f * sFragment + 0.3f * (1.0f - juce::jlimit (0.0f, 1.0f, sLevel * 8.0f))) * (1.0f - 0.8f * sFreeze));
 
     // ---- Colours: every running effect pours its colour into the matter (amount x mix),
     // layered by its place in the chain.
@@ -421,50 +517,39 @@ void MatterVisualizer::buildScene()
     sc.heavy = heavy;
     sc.light = light;
     sc.ghostGlow = sGhosts;
-    sc.smoothK = juce::jmax (0.12f, 0.26f + 0.16f * sLow + 0.18f * heavy - 0.08f * light - 0.1f * sTension + 0.06f * sFog);
+    sc.smoothK = juce::jmax (0.08f, (0.22f + 0.14f * sLow + 0.16f * heavy - 0.08f * light - 0.1f * sTension + 0.05f * sFog - 0.12f * sFragment)
+                                    * juce::jlimit (0.6f, 1.4f, massScale));
 
     for (auto& shape : sc.ballShape) shape = { 1.0f, 1.0f, 1.0f, 0.0f };
     for (auto& c : sc.ballColour) c = { 0.0f, 0.0f, 0.0f, 0.0f };
     for (auto& b : sc.balls) b = { 0.0f, 0.0f, 0.0f, 0.0f };
 
-    // ---- The mass. Wider divides it (mitosis) into a left and a right body that orbit each other
-    // and swell with their own channel; with mono bass a heavy centre and a tense bridge hold them.
+    // ---- The mass: the cluster of nuclei (similar sizes, carried by the flow). Wider splits it into a
+    // left and a right group (mitosis) that swell with their own channel; with mono bass a heavy centre
+    // and a tense bridge hold them together.
     const float pol = sPolarity;
-    const float coreR = (0.5f + 0.2f * sLow + 0.1f * sLevel) * (1.0f + 0.35f * heavy - 0.2f * light) * (1.0f - 0.08f * sTension);
-    const float monoCore = coreR * 0.55f * sMono * (0.75f + 0.5f * sLow);
-    sc.balls[ball::core] = { coreX, coreY, 0.0f, juce::jmax (0.0f, coreR + (monoCore - coreR) * pol) };
-
-    const bool split = pol > 0.02f;
-    const float sep = 0.12f + 1.2f * pol;
-    const float sway = 0.55f * std::sin (orbit);
-    float side[2][3];
-    for (int s = 0; s < 2; ++s)
+    const float r0 = 0.42f * massScale * (1.0f + 0.2f * heavy - 0.12f * light) * (1.0f - 0.06f * sTension);
+    float widerRgb[3];
+    linear (fxcolours::glow (ModuleId::wider), widerRgb);
+    float sideSum[2][4] {};
+    for (int i = 0; i < ball::clusterSize; ++i)
     {
-        const float dir = s == 0 ? -1.0f : 1.0f;
-        side[s][0] = coreX + dir * sep * std::cos (sway);
-        side[s][1] = coreY + 0.08f * std::sin (time * 1.1f + dir);
-        side[s][2] = dir * sep * std::sin (sway) * 0.8f;
-        const float lvl = s == 0 ? sLevelL : sLevelR;
-        const float r = split ? (0.25f + (coreR * 0.82f - 0.25f) * pol) * (0.8f + 0.55f * lvl) : 0.0f;
-        sc.balls[(size_t) (ball::left + s)] = { side[s][0], side[s][1], side[s][2], r };
-        float rgb[3];
-        linear (fxcolours::glow (ModuleId::wider), rgb);
-        sc.ballColour[(size_t) (ball::left + s)] = { rgb[0], rgb[1], rgb[2], 0.35f * pol };
+        const auto& nu = nuclei[(size_t) i];
+        const int group = i % 2 == 0 ? 1 : 0;
+        const float channel = pol > 0.02f ? (group == 0 ? sLevelL : sLevelR) : 0.5f;
+        const float r = r0 * nu.size * (1.0f + (0.55f * channel - 0.27f) * pol);
+        sc.balls[(size_t) i] = { nu.x, nu.y, nu.z, r };
+        if (pol > 0.02f) sc.ballColour[(size_t) i] = { widerRgb[0], widerRgb[1], widerRgb[2], 0.35f * pol };
+        sideSum[group][0] += nu.x; sideSum[group][1] += nu.y; sideSum[group][2] += nu.z; sideSum[group][3] += 1.0f;
     }
-    sc.bridge = split && pol > 0.12f ? sMono * (0.05f + 0.07f * sLow) * juce::jmin (1.0f, pol * 2.0f) : 0.0f;
-
-    // Three lobes orbit the mass (mids); split, they go with the left or right body.
-    for (int i = 0; i < 3; ++i)
+    for (int g = 0; g < 2; ++g)
     {
-        const float fi = (float) i;
-        const int home = i == 1 ? 1 : 0;
-        const float cx = coreX + (side[home][0] - coreX) * pol, cy = coreY + (side[home][1] - coreY) * pol, cz = side[home][2] * pol;
-        const float rr = coreR * (1.0f - 0.35f * pol);
-        const float th = time * (0.35f + 0.25f * sMid) * (1.0f + 0.3f * fi) + fi * 2.1f;
-        const float o = rr * (0.95f + 0.35f * sMid + 0.3f * std::sin (time * 0.45f + fi * 2.3f));
-        sc.balls[(size_t) (ball::lobes + i)] = { cx + std::cos (th) * o, cy + std::sin (th * 0.8f + fi) * o * 0.55f, cz + std::sin (th) * o * 0.8f,
-                                                 rr * (0.42f + 0.15f * sMid + 0.08f * std::sin (time * 1.3f + fi * 1.7f)) };
+        const float c = juce::jmax (1.0f, sideSum[g][3]);
+        sc.poles[(size_t) g] = { sideSum[g][0] / c, sideSum[g][1] / c, sideSum[g][2] / c, pol > 0.02f ? r0 * 1.25f : 0.0f };
     }
+    const float monoCore = r0 * 1.1f * sMono * (0.75f + 0.5f * sLow) * pol;
+    if (monoCore > 0.01f) sc.balls[ball::monoCore] = { coreX, coreY, 0.0f, monoCore };
+    sc.bridge = pol > 0.12f ? sMono * (0.05f + 0.07f * sLow) * juce::jmin (1.0f, pol * 2.0f) * massScale : 0.0f;
 
     // ---- Rebotes droplets, squashed on impact and stretched by their speed, in rebotes' colour.
     {
@@ -514,7 +599,7 @@ void MatterVisualizer::buildScene()
             float z;
             const auto p = trailAt (0.18f * k, z);
             const float sideStep = physics.pingPong ? ((g % 2 == 0) ? -0.45f : 0.45f) * k : 0.22f * k;
-            sc.ghosts[(size_t) g] = { p.x + sideStep, p.y + 0.1f * k, z + 0.45f * k, coreR * (0.95f - 0.09f * k) };
+            sc.ghosts[(size_t) g] = { p.x + sideStep, p.y + 0.1f * k, z + 0.45f * k, massRadius * 0.8f * (0.95f - 0.09f * k) };
         }
     }
 
@@ -544,8 +629,6 @@ void MatterVisualizer::buildScene()
     }
 
     // ---- Pack the live entries at the start of each array: the shader loops stop at the counts.
-    sc.poles[0] = sc.balls[ball::left];
-    sc.poles[1] = sc.balls[ball::right];
     {
         int n = 1;   // the core stays in slot 0 (the colour veins flow around it)
         for (int i = 1; i < numBalls; ++i)
@@ -648,6 +731,7 @@ void MatterVisualizer::renderOpenGL()
     glUniform1f (loc ("uHeat"), sc.heat);
     glUniform1f (loc ("uK"), sc.smoothK);
     glUniform1f (loc ("uQuality"), sc.quality);
+    glUniform4f (loc ("uMatter"), sc.brightness, sc.warp, 0.0f, 0.0f);
     glUniform4f (loc ("uCounts"), (GLfloat) sc.ballCount, (GLfloat) sc.shardCount, (GLfloat) sc.ghostCount, (GLfloat) sc.sparkCount);
     glUniform4fv (loc ("uPoles"), 2, sc.poles[0].data());
     glUniform4fv (loc ("uBalls"), matter::numBalls, sc.balls[0].data());

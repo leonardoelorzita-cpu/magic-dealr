@@ -14,7 +14,7 @@
 namespace md::ui::matter
 {
 
-constexpr int numBalls = 16;    // built as: 0 core, 1-3 mid lobes, 4-5 stereo bodies (wider), 6-11 droplets; then packed
+constexpr int numBalls = 16;    // see ball:: below; packed before rendering
 constexpr int numSparks = 24;
 constexpr int numShards = 8;
 constexpr int numGhosts = 4;
@@ -22,7 +22,8 @@ constexpr int numFx = 10;
 
 namespace ball
 {
-    constexpr int core = 0, lobes = 1, left = 4, right = 5, droplets = 6, numDroplets = 6;
+    // 0-6: the cluster of nuclei (0 = the one nearest the centre), 7-12: bounces droplets, 13: mono-bass core.
+    constexpr int core = 0, clusterSize = 7, droplets = 7, numDroplets = 6, monoCore = 13;
 }
 
 using Vec4 = std::array<float, 4>;
@@ -48,6 +49,8 @@ struct Scene
     float heat = 0.0f;          // saturation incandescence
     float smoothK = 0.4f;       // smooth-min radius: viscosity
     float quality = 1.0f;       // 1 = full raymarch; lowered automatically when the GPU falls behind
+    float brightness = 0.4f;    // spectral brightness: 0 = sub-heavy (obsidian) ... 1 = bright (ghost white)
+    float warp = 0.6f;          // strength of the curl-like flow that keeps the cluster amorphous
 
     // Live entries are packed at the start of each array (the counts below); the core stays in slot 0.
     int ballCount = numBalls, shardCount = numShards, ghostCount = numGhosts, sparkCount = numSparks;

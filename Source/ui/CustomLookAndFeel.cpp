@@ -456,16 +456,17 @@ void CustomLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& 
 
 juce::PopupMenu::Options CustomLookAndFeel::menuOptionsFor (juce::Component& target)
 {
-    auto options = juce::PopupMenu::Options().withTargetComponent (&target);
-    if (auto* top = target.getTopLevelComponent())
-        options = options.withParentComponent (top);
-    return options;
+    // No parent component: the menu opens as its own top-level window. Inside the editor it would be
+    // clipped by the plug-in window and, on Windows, hidden behind the chamber's OpenGL surface (a native
+    // child window that sits above every lightweight component).
+    return juce::PopupMenu::Options().withTargetComponent (&target);
 }
 
 juce::PopupMenu::Options CustomLookAndFeel::getOptionsForComboBoxPopupMenu (juce::ComboBox& box, juce::Label& label)
 {
+    // Top-level window too (see menuOptionsFor).
     return LookAndFeel_V4::getOptionsForComboBoxPopupMenu (box, label)
-               .withParentComponent (box.getTopLevelComponent())
+               .withParentComponent (nullptr)
                .withStandardItemHeight (30);
 }
 
