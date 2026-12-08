@@ -1,11 +1,16 @@
 // DSP and state tests for Magic Dealr (console app, run by ctest and in CI).
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
 #include "PluginProcessor.h"
 #include "dsp/FxChain.h"
 #include "dsp/Analysis.h"
 #include "ui/MatterScene.h"
+#include "ui/FxColours.h"
+#include "ui/MatterVisualizer.h"
+#include "dsp/Library.h"
 #include <iostream>
+#include <functional>
 
 using namespace md;
 
@@ -316,6 +321,28 @@ namespace
 static void testEffects()
 {
     section ("effects");
+
+    {   // Transparency: with every effect off the plug-in hands back exactly what it gets (a null test).
+        MagicDealrAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        for (auto& m : moduleTable()) p.setModuleOn (m.id, false);
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> b (2, 512), in (2, 512);
+        juce::Random rnd (11);
+        float worst = 0.0f;
+        for (int blk = 0; blk < 100; ++blk)
+        {
+            for (int ch = 0; ch < 2; ++ch)
+                for (int s = 0; s < 512; ++s) in.setSample (ch, s, (rnd.nextFloat() * 2.0f - 1.0f) * 0.7f);
+            b.makeCopyOf (in);
+            p.processBlock (b, midi);
+            if (blk > 10)
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int s = 0; s < 512; ++s) worst = juce::jmax (worst, std::abs (b.getSample (ch, s) - in.getSample (ch, s)));
+        }
+        expect (worst < 1.0e-6f, "everything off nulls against the input (max diff " + juce::String (worst, 9) + ")");
+    }
     for (auto& m : moduleTable())
     {
         MagicDealrAudioProcessor p;
@@ -378,6 +405,108 @@ static void testEffects()
         expect (tail > 1.0e-4f, "reverb tail after 1 s (" + juce::String (tail, 6) + ")");
     }
 
+    {   // Saturation is clean: with a 4987 Hz sine driven hard, almost nothing audible (< 20 kHz) lands between
+        // the harmonics (what folds back from just above Nyquist stays in the half-band transition, > 22 kHz).
+        for (int satMode : { 0, 2, 3 })
+        {
+            MagicDealrAudioProcessor p;
+            p.setPlayConfigDetails (2, 2, 48000.0, 512);
+            p.prepareToPlay (48000.0, 512);
+            soloModule (p, ModuleId::saturation, 0.75f);
+            p.setParameterValue ("sat_mode", (float) satMode);
+            p.setParameterValue ("sat_autogain", 0.0f);
+            juce::MidiBuffer midi;
+            juce::AudioBuffer<float> b (2, 512);
+            std::vector<float> out;
+            const double f0 = 4987.0;
+            for (int k = 0; k < 80; ++k)
+            {
+                for (int s = 0; s < 512; ++s)
+                    for (int ch = 0; ch < 2; ++ch)
+                        b.setSample (ch, s, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * f0 * (k * 512 + s) / 48000.0));
+                p.processBlock (b, midi);
+                for (int s = 0; s < 512; ++s) out.push_back (b.getSample (0, s));
+            }
+            constexpr int order = 15, size = 1 << order;
+            juce::dsp::FFT fft (order);
+            std::vector<float> data ((size_t) size * 2, 0.0f);
+            for (int i = 0; i < size; ++i)
+            {
+                // 4-term Blackman-Harris (-92 dB sidelobes): the window itself must not look like aliasing.
+                const double x = juce::MathConstants<double>::twoPi * i / size;
+                const double w = 0.35875 - 0.48829 * std::cos (x) + 0.14128 * std::cos (2 * x) - 0.01168 * std::cos (3 * x);
+                data[(size_t) i] = out[out.size() - (size_t) size + (size_t) i] * (float) w;
+            }
+            fft.performFrequencyOnlyForwardTransform (data.data());
+            double harmonic = 0.0, other = 0.0;
+            for (int k = 3; k < size / 2; ++k)
+            {
+                const double f = k * 48000.0 / size;
+                if (f > 20000.0) break;                                   // what can be heard
+                const double nearest = std::round (f / f0) * f0;
+                const bool isHarmonic = nearest > 0.0 && std::abs (f - nearest) < 6.0 * 48000.0 / size;
+                const double e = (double) data[(size_t) k] * data[(size_t) k];
+                (isHarmonic ? harmonic : other) += e;
+            }
+            const double aliasDb = 10.0 * std::log10 (other / juce::jmax (1.0e-30, harmonic));
+            std::cout << "    saturation mode " << satMode << ": aliasing " << juce::String (aliasDb, 1) << " dB below the harmonics" << std::endl;
+            expect (aliasDb < -60.0, "saturation mode " + juce::String (satMode) + " keeps aliasing under -60 dB (" + juce::String (aliasDb, 1) + " dB)");
+        }
+    }
+
+    {   // Tape magnetisation: quiet material keeps its level, loud material gains odd harmonics.
+        MagicDealrAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        soloModule (p, ModuleId::tape, 0.8f);
+        for (auto id : { "tap_wow", "tap_flutter", "tap_noise" }) p.setParameterValue (id, 0.0f);
+        auto level = [&p] (float amp)
+        {
+            juce::MidiBuffer midi;
+            juce::AudioBuffer<float> b (2, 512);
+            double inE = 0.0, outE = 0.0;
+            for (int k = 0; k < 60; ++k)
+            {
+                for (int s = 0; s < 512; ++s)
+                    for (int ch = 0; ch < 2; ++ch)
+                        b.setSample (ch, s, amp * (float) std::sin (juce::MathConstants<double>::twoPi * 500.0 * (k * 512 + s) / 48000.0));
+                if (k >= 30) for (int s = 0; s < 512; ++s) inE += (double) b.getSample (0, s) * b.getSample (0, s);
+                p.processBlock (b, midi);
+                if (k >= 30) for (int s = 0; s < 512; ++s) outE += (double) b.getSample (0, s) * b.getSample (0, s);
+            }
+            return 10.0 * std::log10 (outE / inE);
+        };
+        const double quiet = level (0.01f), loud = level (0.9f);
+        std::cout << "    tape gain: quiet " << juce::String (quiet, 2) << " dB, loud " << juce::String (loud, 2) << " dB" << std::endl;
+        expect (std::abs (quiet) < 4.0, "tape keeps quiet material near unity (" + juce::String (quiet, 2) + " dB)");
+        expect (loud < quiet - 0.5, "tape compresses loud material (" + juce::String (loud - quiet, 2) + " dB)");
+    }
+
+    if (md::library::available())
+    {   // Convolution reverb: the library space loads in the background, rings, and sits near the algorithmic level.
+        float diffs[2] {}, tails[2] {};
+        for (int engineIndex = 0; engineIndex < 2; ++engineIndex)
+        {
+            MagicDealrAudioProcessor p;
+            p.setPlayConfigDetails (2, 2, 48000.0, 512);
+            p.prepareToPlay (48000.0, 512);
+            soloModule (p, ModuleId::reverb, 1.0f);
+            p.setParameterValue ("rev_engine", (float) engineIndex);
+            run (p, 4);
+            juce::Thread::sleep (900);                     // the IR loader works off the audio thread
+            run (p, 4);
+            diffs[engineIndex] = run (p, 200).diff;
+            auto r = run (p, 140, true);
+            for (size_t s = 48000; s < 52000; ++s) tails[engineIndex] = juce::jmax (tails[engineIndex], std::abs (r.left[s]));
+        }
+        const float ratio = diffs[1] / juce::jmax (1.0e-9f, diffs[0]);
+        expect (tails[1] > 1.0e-4f, "convolution reverb rings after 1 s (" + juce::String (tails[1], 6) + ")");
+        expect (ratio > 0.5f && ratio < 2.0f, "convolution level close to the algorithmic one (x" + juce::String (ratio, 2) + ")");
+        std::cout << "    convolution / algorithmic level: x" << ratio << std::endl;
+    }
+    else
+        std::cout << "    (sound library not found next to the tests: convolution checks skipped)" << std::endl;
+
     {   // Delay: an impulse comes back after 1/8 dotted at 120 bpm (375 ms).
         MagicDealrAudioProcessor p;
         p.setPlayConfigDetails (2, 2, 48000.0, 512);
@@ -388,6 +517,59 @@ static void testEffects()
         for (size_t s = 17000; s < 18500; ++s) echo = juce::jmax (echo, std::abs (r.left[s]));
         for (size_t s = 2000; s < 16000; ++s) before = juce::jmax (before, std::abs (r.left[s]));
         expect (echo > 0.05f && before < 0.01f, "delay echo at 375 ms (" + juce::String (echo, 4) + ", before " + juce::String (before, 4) + ")");
+    }
+
+    {   // Every delay mode returns the echo on time, at a sane level, and stays bounded.
+        for (int delayMode = 0; delayMode < 6; ++delayMode)
+        {
+            MagicDealrAudioProcessor p;
+            p.setPlayConfigDetails (2, 2, 48000.0, 512);
+            p.prepareToPlay (48000.0, 512);
+            soloModule (p, ModuleId::delay, 1.0f);
+            p.setParameterValue ("dly_mode", (float) delayMode);
+            auto r = run (p, 120, false, true);
+            float echo = 0.0f, peak = 0.0f;
+            for (size_t s = 16500; s < 19500; ++s) echo = juce::jmax (echo, std::abs (r.left[s]));
+            for (auto v : r.left) peak = juce::jmax (peak, std::abs (v));
+            std::cout << "    delay mode " << delayMode << ": first echo " << juce::String (echo, 3) << ", peak " << juce::String (peak, 3) << std::endl;
+            expect (r.finite && peak < 2.0f, "delay mode " + juce::String (delayMode) + " stays bounded");
+            expect (echo > 0.02f, "delay mode " + juce::String (delayMode) + " gives an echo at 375 ms (" + juce::String (echo, 3) + ")");
+        }
+    }
+
+    {   // The BBD compander is transparent in level: a 250 Hz burst comes back near the clean echo's level.
+        double levels[2] {};
+        for (int k = 0; k < 2; ++k)
+        {
+            MagicDealrAudioProcessor p;
+            p.setPlayConfigDetails (2, 2, 48000.0, 512);
+            p.prepareToPlay (48000.0, 512);
+            soloModule (p, ModuleId::delay, 1.0f);
+            p.setParameterValue ("dly_mode", k == 0 ? 0.0f : 4.0f);
+            p.setParameterValue ("dly_feedback", 0.0f);
+            juce::MidiBuffer midi;
+            juce::AudioBuffer<float> b (2, 512);
+            double e = 0.0;
+            for (int blk = 0; blk < 60; ++blk)
+            {
+                for (int s = 0; s < 512; ++s)
+                {
+                    const int t = blk * 512 + s;
+                    const float v = t < 9600 ? 0.3f * (float) std::sin (juce::MathConstants<double>::twoPi * 250.0 * t / 48000.0) : 0.0f;
+                    b.setSample (0, s, v); b.setSample (1, s, v);
+                }
+                p.processBlock (b, midi);
+                for (int s = 0; s < 512; ++s)
+                {
+                    const int t = blk * 512 + s;
+                    if (t > 18000 + 2400 && t < 18000 + 8000) e += (double) b.getSample (0, s) * b.getSample (0, s);
+                }
+            }
+            levels[k] = 10.0 * std::log10 (e + 1.0e-20);
+        }
+        const double diffDb = levels[1] - levels[0];
+        std::cout << "    BBD echo vs clean echo: " << juce::String (diffDb, 1) << " dB" << std::endl;
+        expect (std::abs (diffDb) < 6.0, "BBD echo level within 6 dB of the clean one (" + juce::String (diffDb, 1) + " dB)");
     }
 
     {   // Rebotes with the seed lock: two runs give the same bounces.
@@ -447,6 +629,100 @@ static void testChamber()
     for (int y = 14; y < 34; ++y) for (int x = 34; x < 62; ++x) maxCentre = juce::jmax (maxCentre, bright (x, y));
     expect (maxCentre > 0.5f, "the mass catches bright highlights (" + juce::String (maxCentre, 3) + ")");
     expect (bright (1, 1) < 0.08f, "the chamber background stays near black (" + juce::String (bright (1, 1), 3) + ")");
+
+    // Every law really reshapes the matter: each one alone changes the picture visibly.
+    auto render = [] (const md::ui::matter::Scene& sc)
+    {
+        juce::Image im (juce::Image::RGB, 192, 96, true);
+        md::ui::matter::renderCpu (sc, im);
+        return im;
+    };
+    auto difference = [] (const juce::Image& a, const juce::Image& b)
+    {
+        double sum = 0.0;
+        for (int y = 0; y < a.getHeight(); ++y)
+            for (int x = 0; x < a.getWidth(); ++x)
+            {
+                const auto p = a.getPixelAt (x, y), q = b.getPixelAt (x, y);
+                sum += std::abs (p.getFloatRed() - q.getFloatRed()) + std::abs (p.getFloatGreen() - q.getFloatGreen()) + std::abs (p.getFloatBlue() - q.getFloatBlue());
+            }
+        return (float) (sum / (3.0 * a.getWidth() * a.getHeight()));
+    };
+    md::ui::matter::Scene neutral;
+    neutral.time = 1.3f;   // the boil is mid-cycle
+    neutral.balls[0] = { 0.0f, 0.0f, 0.0f, 0.6f };
+    neutral.balls[1] = { 0.45f, 0.1f, 0.1f, 0.3f };
+    const auto base = render (neutral);
+    const std::pair<const char*, std::function<void (md::ui::matter::Scene&)>> laws[] {
+        { "saturation bubbles", [] (auto& sc) { sc.bubbles = 1.0f; sc.heat = 1.0f; } },
+        { "saturation spikes",  [] (auto& sc) { sc.spikes = 1.0f; sc.heat = 1.0f; } },
+        { "saturation facets",  [] (auto& sc) { sc.facets = 0.9f; sc.heat = 1.0f; } },
+        { "tape pores",         [] (auto& sc) { sc.pores = 1.0f; } },
+        { "tape wow",           [] (auto& sc) { sc.wow = 1.0f; } },
+        { "breaker freeze",     [] (auto& sc) { sc.freeze = 1.0f; sc.crystal = 0.55f; } },
+        { "breaker half-time",  [] (auto& sc) { sc.laminar = 1.0f; } },
+        { "pitch down",         [] (auto& sc) { sc.heavy = 1.0f; } },
+        { "reverb mist",        [] (auto& sc) { sc.fog = 1.0f; } },
+        { "delay ghosts",       [] (auto& sc) { sc.ghostGlow = 1.0f; sc.ghosts[0] = { 0.5f, 0.1f, 0.5f, 0.5f }; } },
+        { "sparkless shards",   [] (auto& sc) { sc.shards[0] = { 1.2f, 0.3f, 0.0f, 0.25f }; sc.shardRot[0] = { 1.0f, 0.0f, 1.0f, 0.0f }; } },
+        { "wider bridge",       [] (auto& sc) { sc.poles[0] = { -1.0f, 0.0f, 0.0f, 0.4f }; sc.poles[1] = { 1.0f, 0.0f, 0.0f, 0.4f };
+                                                sc.balls[2] = sc.poles[0]; sc.balls[3] = sc.poles[1]; sc.bridge = 0.12f; } },
+    };
+    for (auto& [name, apply] : laws)
+    {
+        auto sc = neutral;
+        apply (sc);
+        const float d = difference (base, render (sc));
+        std::cout << "    " << name << ": " << juce::String (d, 4) << std::endl;
+        expect (d > 0.003f, juce::String (name) + " changes the matter (" + juce::String (d, 4) + ")");
+    }
+
+    // An effect's colour goes into the glass: a red effect makes the mass redder than blue.
+    auto coloured = neutral;
+    coloured.fx[1] = { 1.0f, 0.05f, 0.05f, 1.0f };
+    coloured.fxMix[0] = 1.0f; coloured.fxMix[1] = 0.05f; coloured.fxMix[2] = 0.05f;
+    coloured.fxPresence = 1.0f;
+    const auto red = render (coloured);
+    float r = 0.0f, b = 0.0f;
+    for (int y = 28; y < 68; ++y) for (int x = 68; x < 124; ++x) { r += red.getPixelAt (x, y).getFloatRed(); b += red.getPixelAt (x, y).getFloatBlue(); }
+    expect (r > b * 1.3f, "the effect's colour tints the matter (red " + juce::String (r, 1) + ", blue " + juce::String (b, 1) + ")");
+
+    // The living mass: the spectrum decides its material and weight, the level its volume.
+    {
+        auto run = [] (md::ui::MatterVisualizer::Inputs in, float fragment = 0.0f)
+        {
+            auto v = std::make_unique<md::ui::MatterVisualizer>();
+            v->setSize (600, 300);
+            v->getInputs = [in] { return in; };
+            md::ui::MatterVisualizer::Physics ph;
+            ph.fragment = fragment;
+            v->setPhysics (ph);
+            v->advance (4.0, 240);
+            const auto& sc = v->getScene();
+            float y = 0.0f, r = 0.0f, spread = 0.0f;
+            for (int i = 0; i < md::ui::matter::ball::clusterSize; ++i) { y += sc.balls[(size_t) i][1]; r += sc.balls[(size_t) i][3]; }
+            y /= md::ui::matter::ball::clusterSize; r /= md::ui::matter::ball::clusterSize;
+            for (int i = 0; i < md::ui::matter::ball::clusterSize; ++i)
+                spread = juce::jmax (spread, std::abs (sc.balls[(size_t) i][0]) + std::abs (sc.balls[(size_t) i][2]));
+            struct R { float brightness, y, radius, spread; };
+            return R { sc.brightness, y, r, spread };
+        };
+        const auto sub = run ({ 0.8f, 0.2f, 0.02f, 0.6f, 0.6f, 0.6f });
+        const auto hiss = run ({ 0.05f, 0.25f, 0.6f, 0.6f, 0.6f, 0.6f });
+        const auto quiet = run ({ 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f });
+        const auto broken = run ({ 0.3f, 0.4f, 0.2f, 0.6f, 0.6f, 0.6f }, 1.0f);
+        const auto whole = run ({ 0.3f, 0.4f, 0.2f, 0.6f, 0.6f, 0.6f }, 0.0f);
+        expect (sub.brightness < 0.25f && hiss.brightness > 0.75f, "sub turns the matter to obsidian, air to ghost white ("
+                + juce::String (sub.brightness, 2) + " / " + juce::String (hiss.brightness, 2) + ")");
+        expect (sub.y < hiss.y - 0.2f, "sub-heavy matter sinks, bright matter floats (" + juce::String (sub.y, 2) + " / " + juce::String (hiss.y, 2) + ")");
+        expect (quiet.radius < sub.radius * 0.6f, "silence contracts the mass (" + juce::String (quiet.radius, 2) + " vs " + juce::String (sub.radius, 2) + ")");
+        expect (broken.spread > whole.spread * 1.4f, "fragmentation pulls the cluster apart (" + juce::String (broken.spread, 2) + " vs " + juce::String (whole.spread, 2) + ")");
+    }
+
+    // Ten distinct colours (contrast on every skin is checked by tools/palette_check.py).
+    for (int i = 0; i < md::numModules; ++i)
+        for (int j = i + 1; j < md::numModules; ++j)
+            expect (md::ui::fxcolours::glow ((md::ModuleId) i) != md::ui::fxcolours::glow ((md::ModuleId) j), "each effect has its own colour");
 }
 
 int main()

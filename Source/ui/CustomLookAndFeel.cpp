@@ -107,8 +107,8 @@ juce::ChangeBroadcaster& changes()
 const std::vector<std::pair<juce::String, juce::Colour>>& accentChoices()
 {
     static const std::vector<std::pair<juce::String, juce::Colour>> list {
-        { "violet", c (0xff8f7ae6) }, { "orange", c (0xffff9a3d) }, { "coral", c (0xffff6f61) }, { "pink", c (0xffef6fb4) },
-        { "blue", c (0xff4f9cf5) },   { "teal", c (0xff2ec4b6) },   { "lime", c (0xff9bd34a) },  { "gold", c (0xffe8b83a) },
+        { "violeta", c (0xff8f7ae6) }, { "naranja", c (0xffff9a3d) }, { "coral", c (0xffff6f61) }, { "rosa", c (0xffef6fb4) },
+        { "azul", c (0xff4f9cf5) },   { "turquesa", c (0xff2ec4b6) }, { "lima", c (0xff9bd34a) },  { "oro", c (0xffe8b83a) },
     };
     return list;
 }
@@ -359,6 +359,10 @@ void CustomLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
         g.drawEllipse (knob.expanded (1.5f), 1.2f);
     }
 
+    // Effect cards tint their mini knob with the effect's colour.
+    const auto& props = slider.getProperties();
+    const auto tint = props.contains ("tintColour") ? juce::Colour ((juce::uint32) (juce::int64) props["tintColour"]) : colours::accent;
+
     // Macro modulation ring: an accent arc from the knob value to the value the effect really gets.
     if (slider.getProperties().contains ("mod"))
     {
@@ -370,7 +374,7 @@ void CustomLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
             arc.addCentredArc (centre.x, centre.y, ringR, ringR, 0.0f,
                                startAngle + juce::jmin (pos, mod) * (endAngle - startAngle),
                                startAngle + juce::jmax (pos, mod) * (endAngle - startAngle), true);
-            g.setColour (colours::accent.withAlpha (0.85f));
+            g.setColour (tint.withAlpha (0.85f));
             g.strokePath (arc, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
     }
@@ -378,7 +382,7 @@ void CustomLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
     const float angle = startAngle + pos * (endAngle - startAngle);
     const float dotR = juce::jmax (2.2f, d * 0.055f);
     const auto dot = centre.getPointOnCircumference (d * 0.30f, angle);
-    g.setColour (slider.isMouseButtonDown() ? colours::accent : colours::knobDot);
+    g.setColour (slider.isMouseButtonDown() ? tint : colours::knobDot);
     g.fillEllipse (juce::Rectangle<float> (dotR * 2, dotR * 2).withCentre (dot));
 }
 
@@ -440,24 +444,29 @@ juce::Font CustomLookAndFeel::getComboBoxFont (juce::ComboBox& box)
 
 void CustomLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
 {
-    label.setBounds (8, 1, box.getWidth() - 28, box.getHeight() - 4);
-    label.setFont (getComboBoxFont (box));
+    // One line only (long names, like the reverb spaces, shrink a little and then end in "...").
+    const auto f = getComboBoxFont (box);
+    const int lineH = juce::roundToInt (f.getHeight()) + 3;
+    label.setBounds (8, (box.getHeight() - lineH) / 2 - 1, box.getWidth() - 28, lineH);
+    label.setFont (f);
+    label.setMinimumHorizontalScale (0.72f);
     label.setJustificationType (juce::Justification::centred);
     label.setColour (juce::Label::textColourId, colours::text);
 }
 
 juce::PopupMenu::Options CustomLookAndFeel::menuOptionsFor (juce::Component& target)
 {
-    auto options = juce::PopupMenu::Options().withTargetComponent (&target);
-    if (auto* top = target.getTopLevelComponent())
-        options = options.withParentComponent (top);
-    return options;
+    // No parent component: the menu opens as its own top-level window. Inside the editor it would be
+    // clipped by the plug-in window and, on Windows, hidden behind the chamber's OpenGL surface (a native
+    // child window that sits above every lightweight component).
+    return juce::PopupMenu::Options().withTargetComponent (&target);
 }
 
 juce::PopupMenu::Options CustomLookAndFeel::getOptionsForComboBoxPopupMenu (juce::ComboBox& box, juce::Label& label)
 {
+    // Top-level window too (see menuOptionsFor).
     return LookAndFeel_V4::getOptionsForComboBoxPopupMenu (box, label)
-               .withParentComponent (box.getTopLevelComponent())
+               .withParentComponent (nullptr)
                .withStandardItemHeight (30);
 }
 

@@ -1,4 +1,6 @@
 #include "PluginEditor.h"
+#include "Text.h"
+#include "ui/FxColours.h"
 
 using namespace md;
 using namespace md::ui;
@@ -24,23 +26,23 @@ namespace
 //==============================================================================
 MagicDealrAudioProcessorEditor::MagicDealrAudioProcessorEditor (MagicDealrAudioProcessor& p)
     : AudioProcessorEditor (&p), processor (p), state (p.getState()),
-      strip (p), modulePanel (p),
-      macroColor (p.getState(), params::macros[0], "color"),
-      macroSpace (p.getState(), params::macros[1], "space"),
-      macroMotion (p.getState(), params::macros[2], "motion"),
-      macroChaos (p.getState(), params::macros[3], "chaos"),
-      inputKnob (p.getState(), params::inputGain, "input"),
-      mixKnob (p.getState(), params::mix, "mix"),
-      outputKnob (p.getState(), params::outputGain, "output")
+      strip (p), flow (p), modulePanel (p),
+      macroColor (p.getState(), params::macros[0], params::macroDisplayNames[0]),
+      macroSpace (p.getState(), params::macros[1], params::macroDisplayNames[1]),
+      macroMotion (p.getState(), params::macros[2], params::macroDisplayNames[2]),
+      macroChaos (p.getState(), params::macros[3], params::macroDisplayNames[3]),
+      inputKnob (p.getState(), params::inputGain, "entrada"),
+      mixKnob (p.getState(), params::mix, "mezcla"),
+      outputKnob (p.getState(), params::outputGain, "salida")
 {
     setLookAndFeel (&lnf);
     addAndMakeVisible (surface);
 
     // --- top bar
-    brandMenu.setTooltip ("skins, accent colour, presets folder");
+    brandMenu.setTooltip ("skins, color de acento, carpeta de presets");
     brandMenu.onClick = [this] { showBrandMenu(); };
     skins::changes().addChangeListener (this);
-    presetName.setTooltip ("browse presets");
+    presetName.setTooltip ("explorar presets");
     presetName.onClick = [this] { showPresetMenu(); };
     savePreset.onClick = [this] { showSaveDialog(); };
     prevPreset.onClick = [this] { processor.stepPreset (-1); };
@@ -58,20 +60,22 @@ MagicDealrAudioProcessorEditor::MagicDealrAudioProcessorEditor (MagicDealrAudioP
     // --- cards, chamber, selected effect
     strip.onSelect = [this] (ModuleId id) { selectModule (id); };
     surface.addAndMakeVisible (strip);
+    flow.onSelect = [this] (ModuleId id) { selectModule (id); };
+    surface.addAndMakeVisible (flow);
 
     chamber.getInputs = [this]
     {
         auto& a = processor.getAnalysis();
-        return MatterVisualizer::Inputs { a.low.load(), a.mid.load(), a.high.load(), a.level.load() };
+        return MatterVisualizer::Inputs { a.low.load(), a.mid.load(), a.high.load(), a.level.load(), a.levelL.load(), a.levelR.load() };
     };
     surface.addAndMakeVisible (chamber);
     surface.addAndMakeVisible (modulePanel);
 
     // --- macro bar
-    macroColor.getSlider().setTooltip ("color: saturation, tape+noise and enhancer");
-    macroSpace.getSlider().setTooltip ("space: sparkless, delay, reverb and wider");
-    macroMotion.getSlider().setTooltip ("motion: rebotes, breaker and pitch");
-    macroChaos.getSlider().setTooltip ("chaos: more randomness in rebotes, sparkless, tape and breaker");
+    macroColor.getSlider().setTooltip ("color: saturation, tape+noise y enhancer");
+    macroSpace.getSlider().setTooltip ("espacio: sparkless, delay, reverb y wider");
+    macroMotion.getSlider().setTooltip ("movimiento: bounces, breaker y pitch");
+    macroChaos.getSlider().setTooltip ("caos: más azar en bounces, sparkless, tape+noise y breaker"_u);
     for (auto* k : { &macroColor, &macroSpace, &macroMotion, &macroChaos, &inputKnob, &mixKnob, &outputKnob })
     {
         surface.addAndMakeVisible (k);
@@ -79,7 +83,7 @@ MagicDealrAudioProcessorEditor::MagicDealrAudioProcessorEditor (MagicDealrAudioP
     }
     limiterBtn.attach (state, params::limiter);
     surface.addAndMakeVisible (limiterBtn);
-    meter.setTooltip ("input and output level; the dot lights when the safety limiter works");
+    meter.setTooltip ("nivel de entrada y salida; el punto se enciende cuando actúa el limitador de seguridad"_u);
     surface.addAndMakeVisible (meter);
 
     // --- size & scaling (75% to 200%, fixed aspect ratio)
@@ -115,13 +119,16 @@ MagicDealrAudioProcessorEditor::~MagicDealrAudioProcessorEditor()
 void MagicDealrAudioProcessorEditor::selectModule (ModuleId id)
 {
     strip.setSelected (id);
+    flow.setSelected (id);
     modulePanel.setModule (id, &surface);
-    chamber.setFocus ((int) info (id).group, info (id).name);
+    chamber.setFocus ((int) info (id).group, info (id).name, fxcolours::glow (id));
 }
 
 void MagicDealrAudioProcessorEditor::refreshAll()
 {
     strip.refresh();
+    flow.refresh();
+    modulePanel.refresh();
     updatePhysics();
     refreshPresetName();
     refreshABButtons();
@@ -131,33 +138,70 @@ void MagicDealrAudioProcessorEditor::refreshAll()
 
 void MagicDealrAudioProcessorEditor::updatePhysics()
 {
-    // Every running module changes one law of the Matter Chamber, by how hard it works.
+    // Every running module bends the laws of the Matter Chamber, by how hard it works,
+    // and pours its colour into the matter.
     auto& a = processor.getAnalysis();
     auto& apvts = processor.getState();
     auto amountOf = [this] (ModuleId id) { return processor.isModuleOn (id) ? processor.getEffectiveAmount (id) : 0.0f; };
-    auto value = [&apvts] (const char* id) { auto* v = apvts.getRawParameterValue (id); return v != nullptr ? v->load() : 0.0f; };
+    auto value = [&apvts] (const juce::String& id) { auto* v = apvts.getRawParameterValue (id); return v != nullptr ? v->load() : 0.0f; };
+    auto choice = [&value] (const char* id) { return juce::roundToInt (value (id)); };
 
     md::ui::MatterVisualizer::Physics p;
-    p.density = amountOf (ModuleId::pitch) * juce::jlimit (-1.0f, 1.0f, value ("pit_semis") / 24.0f);
+
+    // Movement
+    p.density = amountOf (ModuleId::pitch) * juce::jlimit (-1.0f, 1.0f, value ("pit_semis") / 12.0f);
     if (processor.isModuleOn (ModuleId::breaker))
     {
-        p.flow = a.breakerFlow.load();
-        p.squash = 1.0f - a.breakerGain.load();
+        const float breakerFlow = a.breakerFlow.load();
+        const float gain = a.breakerGain.load();
+        const int volLane = choice ("brk_vol"), timeLane = choice ("brk_time");
+        const bool gate = volLane == 4 || volLane == 6 || volLane == 7;     // trance, stutter end, chop
+        p.flow = breakerFlow;
+        p.squash = gate ? 0.0f : 1.0f - gain;
         p.pan = a.breakerPan.load();
+        p.freeze = gate ? juce::jlimit (0.0f, 1.0f, (0.85f - gain) * 4.0f) : 0.0f;          // gate closed: frozen solid
+        if (timeLane == 3) p.freeze = juce::jmax (p.freeze, juce::jlimit (0.0f, 1.0f, 1.0f - breakerFlow * 1.6f));   // tape stop
+        p.laminar = timeLane == 1 && std::abs (breakerFlow - 0.5f) < 0.1f ? 1.0f : 0.0f;
+        p.reverse = breakerFlow < -0.5f ? 1.0f : 0.0f;
     }
     p.satellites = amountOf (ModuleId::rebotes);
     p.hits = a.rebotesHits.load();
+    p.bounce = value ("rbt_bounce");
+    p.fall = value ("rbt_fall");
+
+    // Color
     p.heat = amountOf (ModuleId::saturation);
-    const int satMode = juce::roundToInt (value ("sat_mode"));
-    p.heatMode = satMode == 3 ? 1 : (satMode == 4 ? 2 : 0);
-    p.currents = amountOf (ModuleId::tape) * juce::jlimit (0.0f, 1.0f, 0.3f + value ("tap_wow") + value ("tap_flutter"));
-    p.dust = amountOf (ModuleId::tape) * juce::jlimit (0.0f, 1.0f, value ("tap_noise") * 2.0f + 0.15f);
-    p.layers = amountOf (ModuleId::enhancer);
+    const int satMode = choice ("sat_mode");                    // tube, tape, diode, fold, bit
+    p.heatMode = satMode <= 1 ? 0 : (satMode <= 3 ? 1 : 2);
+    const float tape = amountOf (ModuleId::tape);
+    p.wow = tape * juce::jlimit (0.0f, 1.0f, 0.25f + value ("tap_wow"));
+    p.flutter = tape * value ("tap_flutter");
+    p.pores = tape * juce::jlimit (0.0f, 1.0f, 0.35f + 0.65f * value ("tap_noise"));
+    p.dust = tape * juce::jlimit (0.0f, 1.0f, value ("tap_noise") * 2.0f + 0.15f);
+    p.tension = amountOf (ModuleId::enhancer);
+
+    // Space
     p.sparkle = amountOf (ModuleId::sparkless) > 0.0f ? juce::jlimit (0.15f, 1.0f, (float) a.activeGrains.load() / 24.0f) * amountOf (ModuleId::sparkless) : 0.0f;
-    p.ghosts = amountOf (ModuleId::delay) > 0.0f ? juce::jlimit (0.0f, 1.0f, 0.25f + a.delayEcho.load() * 8.0f) * juce::jmin (1.0f, amountOf (ModuleId::delay) * 1.5f) : 0.0f;
-    p.fog = amountOf (ModuleId::reverb) > 0.0f ? juce::jlimit (0.0f, 1.0f, 0.2f + a.reverbLevel.load() * 8.0f) * juce::jmin (1.0f, amountOf (ModuleId::reverb) * 1.5f) : 0.0f;
+    p.ghosts = amountOf (ModuleId::delay) > 0.0f ? juce::jlimit (0.0f, 1.0f, 0.3f + a.delayEcho.load() * 8.0f) * juce::jmin (1.0f, amountOf (ModuleId::delay) * 1.5f) : 0.0f;
+    p.echoes = value ("dly_feedback");
+    p.pingPong = choice ("dly_mode") == 2;
+    p.fog = amountOf (ModuleId::reverb) > 0.0f ? juce::jlimit (0.0f, 1.0f, 0.25f + a.reverbLevel.load() * 8.0f) * juce::jmin (1.0f, amountOf (ModuleId::reverb) * 1.5f) : 0.0f;
     p.frozen = processor.isModuleOn (ModuleId::reverb) && value ("rev_freeze") > 0.5f;
+
+    // Output
     p.polarity = amountOf (ModuleId::wider);
+    p.monoBass = juce::jlimit (0.0f, 1.0f, (value ("wid_monobass") - 20.0f) / 200.0f);
+    // Fragmentation: bounces throws pieces off, chaos loosens everything, sparkless breaks off crystals.
+    p.fragment = juce::jlimit (0.0f, 1.0f, 0.55f * amountOf (ModuleId::rebotes) + 0.35f * value (params::macros[3]) + 0.3f * p.sparkle);
+
+    // Colours: amount x mix of each running effect, and its place in the chain.
+    const auto order = processor.getOrder();
+    for (int slot = 0; slot < md::numModules; ++slot)
+    {
+        const auto id = (ModuleId) order[(size_t) slot];
+        p.slot[(size_t) id] = slot;
+        p.colourAmount[(size_t) id] = amountOf (id) * value (params::mixId (id));
+    }
     chamber.setPhysics (p);
 }
 
@@ -202,6 +246,8 @@ void MagicDealrAudioProcessorEditor::timerCallback()
     meter.push (a.inPeakL.exchange (0.0f), a.inPeakR.exchange (0.0f), a.outPeakL.exchange (0.0f), a.outPeakR.exchange (0.0f),
                 a.limiterReduction.load());
     strip.refresh();
+    flow.refresh();
+    modulePanel.refresh();
     updatePhysics();
 
     // One undo step per gesture: a new transaction whenever no mouse button is held.
@@ -225,16 +271,16 @@ void MagicDealrAudioProcessorEditor::showBrandMenu()
     juce::PopupMenu accentMenu;
     accentMenu.setLookAndFeel (&lnf);
     const auto custom = skins::customAccent();
-    accentMenu.addItem (2000, "skin default", true, custom.isTransparent());
+    accentMenu.addItem (2000, "el del skin", true, custom.isTransparent());
     const auto& accents = skins::accentChoices();
     for (size_t i = 0; i < accents.size(); ++i)
         accentMenu.addItem (2001 + (int) i, accents[i].first, true, custom == accents[i].second);
-    menu.addSubMenu ("accent colour", accentMenu);
+    menu.addSubMenu ("color de acento", accentMenu);
 
     menu.addSectionHeader ("presets");
-    menu.addItem (3001, "open presets folder");
+    menu.addItem (3001, "abrir carpeta de presets");
     menu.addSeparator();
-    menu.addItem (3002, "magic dealr " + juce::String (JucePlugin_VersionString) + "  ·  w Dealr", false);
+    menu.addItem (3002, "magic dealr " + juce::String (JucePlugin_VersionString) + "  ·  w Dealr"_u, false);
 
     juce::Component::SafePointer<MagicDealrAudioProcessorEditor> safe (this);
     menu.showMenuAsync (CustomLookAndFeel::menuOptionsFor (brandMenu).withMinimumWidth (200), [safe] (int result)
@@ -257,7 +303,7 @@ void MagicDealrAudioProcessorEditor::showPresetMenu()
     juce::PopupMenu menu;
     menu.setLookAndFeel (&lnf);
     juce::StringArray categories;
-    for (auto& e : entries) categories.addIfNotAlreadyThere (e.isFactory ? e.category : juce::String ("my presets"));
+    for (auto& e : entries) categories.addIfNotAlreadyThere (e.isFactory ? e.category : juce::String ("mis presets"));
     for (auto& category : categories)
     {
         juce::PopupMenu folder;
@@ -265,7 +311,7 @@ void MagicDealrAudioProcessorEditor::showPresetMenu()
         bool holdsCurrent = false;
         for (size_t i = 0; i < entries.size(); ++i)
         {
-            if ((entries[i].isFactory ? entries[i].category : juce::String ("my presets")) != category) continue;
+            if ((entries[i].isFactory ? entries[i].category : juce::String ("mis presets")) != category) continue;
             const bool current = (int) i == presets.getCurrentIndex();
             holdsCurrent = holdsCurrent || current;
             folder.addItem ((int) i + 1, entries[i].name.toLowerCase(), true, current);
@@ -273,7 +319,7 @@ void MagicDealrAudioProcessorEditor::showPresetMenu()
         menu.addSubMenu (category.toLowerCase(), folder, true, nullptr, holdsCurrent);
     }
     menu.addSeparator();
-    menu.addItem (100000, "open presets folder");
+    menu.addItem (100000, "abrir carpeta de presets");
 
     juce::Component::SafePointer<MagicDealrAudioProcessorEditor> safe (this);
     menu.showMenuAsync (CustomLookAndFeel::menuOptionsFor (presetName).withMinimumWidth (220), [safe] (int result)
@@ -286,13 +332,13 @@ void MagicDealrAudioProcessorEditor::showPresetMenu()
 
 void MagicDealrAudioProcessorEditor::showSaveDialog()
 {
-    saveWindow = std::make_unique<juce::AlertWindow> ("Save preset", "Name your preset (saved in Documents/w Dealr/Magic Dealr/Presets)",
+    saveWindow = std::make_unique<juce::AlertWindow> ("Guardar preset", "Ponle nombre a tu preset (se guarda en Documentos/w Dealr/Magic Dealr/Presets)",
                                                       juce::MessageBoxIconType::NoIcon, this);
     saveWindow->setLookAndFeel (&lnf);
     const auto current = processor.getPresets().getCurrentName();
-    saveWindow->addTextEditor ("name", current == "select preset" ? juce::String ("My sound") : current);
-    saveWindow->addButton ("save", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    saveWindow->addButton ("cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    saveWindow->addTextEditor ("name", current == PresetManager::noPresetName ? juce::String ("Mi sonido") : current);
+    saveWindow->addButton ("guardar", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    saveWindow->addButton ("cancelar", 0, juce::KeyPress (juce::KeyPress::escapeKey));
 
     juce::Component::SafePointer<MagicDealrAudioProcessorEditor> safe (this);
     saveWindow->enterModalState (true, juce::ModalCallbackFunction::create ([safe] (int result)
@@ -339,17 +385,17 @@ void MagicDealrAudioProcessorEditor::layout()
     brandMenu.setBounds (brandArea.withTrimmedRight (36));
     markArea = bar.removeFromRight (180);
     bar.removeFromRight (10);
-    redoBtn.setBounds (bar.removeFromRight (64));
-    undoBtn.setBounds (bar.removeFromRight (68));
+    redoBtn.setBounds (bar.removeFromRight (80));
+    undoBtn.setBounds (bar.removeFromRight (86));
     bar.removeFromRight (10);
     abB.setBounds (bar.removeFromRight (44));
     abA.setBounds (bar.removeFromRight (44));
     bar.removeFromRight (6);
-    dice.setBounds (bar.removeFromRight (72));
+    dice.setBounds (bar.removeFromRight (76));
     bar.removeFromRight (18);
 
     bar.removeFromLeft (20);
-    savePreset.setBounds (bar.removeFromLeft (66));
+    savePreset.setBounds (bar.removeFromLeft (84));
     bar.removeFromLeft (6);
     nextPreset.setBounds (bar.removeFromRight (40));
     prevPreset.setBounds (bar.removeFromRight (40));
@@ -388,6 +434,11 @@ void MagicDealrAudioProcessorEditor::layout()
     row.removeFromRight (8);
     for (auto* k : { &outputKnob, &mixKnob, &inputKnob })
         k->setBounds (row.removeFromRight (84));
+
+    // Signal flow in the space between the macros and the gain stage.
+    row.removeFromLeft (22);
+    row.removeFromRight (14);
+    flow.setBounds (row.withTrimmedTop (4).withTrimmedBottom (6));
 }
 
 //==============================================================================

@@ -68,7 +68,8 @@ set(MAGIC_DEALR_DSP_SOURCES
     Source/dsp/FxChain.cpp
     Source/dsp/ColorEffects.cpp
     Source/dsp/SpaceEffects.cpp
-    Source/dsp/MovementEffects.cpp)
+    Source/dsp/MovementEffects.cpp
+    Source/dsp/Library.cpp)
 
 set(MAGIC_DEALR_PLUGIN_SOURCES
     Source/PluginProcessor.cpp
@@ -78,6 +79,8 @@ set(MAGIC_DEALR_PLUGIN_SOURCES
     Source/ui/CustomLookAndFeel.cpp
     Source/ui/Widgets.cpp
     Source/ui/ChainStrip.cpp
+    Source/ui/FxColours.cpp
+    Source/ui/SignalFlow.cpp
     Source/ui/MatterVisualizer.cpp
     Source/ui/MatterScene.cpp
     Source/ui/Panels.cpp)
@@ -90,7 +93,7 @@ juce_add_plugin(MagicDealr
     BUNDLE_ID                   "com.wdealr.magicdealr"
     PLUGIN_MANUFACTURER_CODE    Wdlr
     PLUGIN_CODE                 Mgdl
-    DESCRIPTION                 "Creative multi-effect: color, space and movement for any sound"
+    DESCRIPTION                 "Multiefectos creativo: color, espacio y movimiento para cualquier sonido"
     FORMATS                     VST3 Standalone
     IS_SYNTH                    FALSE
     NEEDS_MIDI_INPUT            FALSE
@@ -102,6 +105,9 @@ juce_add_plugin(MagicDealr
 
 target_sources(MagicDealr PRIVATE ${MAGIC_DEALR_DSP_SOURCES} ${MAGIC_DEALR_PLUGIN_SOURCES})
 target_include_directories(MagicDealr PRIVATE Source)
+
+# The UI text is Spanish (UTF-8 sources): tell MSVC, which otherwise reads the system code page.
+target_compile_options(MagicDealr PUBLIC $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 
 target_compile_definitions(MagicDealr PUBLIC
     JUCE_WEB_BROWSER=0
@@ -131,12 +137,46 @@ if(MAGIC_DEALR_BUILD_TESTS)
     juce_add_console_app(MagicDealrTests PRODUCT_NAME "MagicDealrTests")
     target_sources(MagicDealrTests PRIVATE tests/DspTests.cpp ${MAGIC_DEALR_DSP_SOURCES} ${MAGIC_DEALR_PLUGIN_SOURCES})
     target_include_directories(MagicDealrTests PRIVATE Source)
+    target_compile_options(MagicDealrTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     target_compile_definitions(MagicDealrTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
     target_compile_definitions(MagicDealrTests PRIVATE JucePlugin_Name="Magic Dealr" JucePlugin_VersionString="0.1.0")
     target_link_libraries(MagicDealrTests
         PRIVATE MagicDealrData signalsmith-stretch juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_opengl
         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
     add_test(NAME Dsp COMMAND MagicDealrTests)
+endif()
+
+# ---------------------------------------------------------------------------
+# Sound library: SpaceGen renders the impulse responses and textures (Source/dsp/SpaceLibrary.h) from
+# physical models, straight into the plug-in bundles (VST3: Contents/Resources/MagicDealrLibrary,
+# Standalone: next to the app). Files of the current library version are reused between builds.
+# ---------------------------------------------------------------------------
+juce_add_console_app(MagicDealrSpaceGen PRODUCT_NAME "MagicDealrSpaceGen")
+target_sources(MagicDealrSpaceGen PRIVATE tools/SpaceGen.cpp)
+target_include_directories(MagicDealrSpaceGen PRIVATE Source)
+target_compile_definitions(MagicDealrSpaceGen PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+target_compile_options(MagicDealrSpaceGen PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+target_link_libraries(MagicDealrSpaceGen
+    PRIVATE juce::juce_audio_formats juce::juce_dsp
+    PUBLIC juce::juce_recommended_config_flags)
+
+set(MAGIC_DEALR_LIBRARY_CACHE "${CMAKE_BINARY_DIR}/MagicDealrLibrary" CACHE PATH "Where the rendered sound library is kept between builds")
+add_custom_target(MagicDealrLibrary
+    COMMAND MagicDealrSpaceGen "${MAGIC_DEALR_LIBRARY_CACHE}"
+    COMMENT "Rendering the Magic Dealr sound library"
+    VERBATIM)
+
+if(MAGIC_DEALR_BUILD_PLUGIN)
+    add_dependencies(MagicDealr_VST3 MagicDealrLibrary)
+    add_dependencies(MagicDealr_Standalone MagicDealrLibrary)
+    add_custom_command(TARGET MagicDealr_VST3 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${MAGIC_DEALR_LIBRARY_CACHE}"
+                "$<GENEX_EVAL:$<TARGET_PROPERTY:MagicDealr_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>/Contents/Resources/MagicDealrLibrary"
+        VERBATIM)
+    add_custom_command(TARGET MagicDealr_Standalone POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${MAGIC_DEALR_LIBRARY_CACHE}"
+                "$<TARGET_FILE_DIR:MagicDealr_Standalone>/MagicDealrLibrary"
+        VERBATIM)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -147,6 +187,7 @@ if(MAGIC_DEALR_BUILD_TOOLS)
     target_sources(MagicDealrSnapshot PRIVATE tools/Snapshot.cpp
         ${MAGIC_DEALR_DSP_SOURCES} ${MAGIC_DEALR_PLUGIN_SOURCES})
     target_include_directories(MagicDealrSnapshot PRIVATE Source)
+    target_compile_options(MagicDealrSnapshot PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     target_compile_definitions(MagicDealrSnapshot PRIVATE
         JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 MAGIC_DEALR_SNAPSHOT_TOOL=1
         JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="Magic Dealr" JucePlugin_VersionString="0.1.0")

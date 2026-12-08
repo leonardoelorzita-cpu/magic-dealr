@@ -1,9 +1,11 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "Text.h"
 #include "ui/CustomLookAndFeel.h"
 #include "ui/Widgets.h"
 #include "ui/ChainStrip.h"
+#include "ui/SignalFlow.h"
 #include "ui/MatterVisualizer.h"
 #include "ui/Panels.h"
 
@@ -68,22 +70,23 @@ private:
 
     // Top bar
     md::ui::HotspotButton brandMenu;
-    md::ui::PillButton savePreset { "save", "save your own preset" };
+    md::ui::PillButton savePreset { "guardar", "guarda tu propio preset" };
     md::ui::FlatTextButton presetName;
-    md::ui::PillButton prevPreset { "<", "previous preset" }, nextPreset { ">", "next preset" };
-    md::ui::PillButton dice { "dice", "a new variation of the effects that are on (right-click a card to lock it)" };
-    md::ui::PillButton abA { "A", "compare: setting A" }, abB { "B", "compare: setting B" };
-    md::ui::PillButton undoBtn { "undo", "undo the last change" }, redoBtn { "redo", "redo" };
+    md::ui::PillButton prevPreset { "<", "preset anterior" }, nextPreset { ">", "preset siguiente" };
+    md::ui::PillButton dice { "dados", "una variación nueva de los efectos encendidos (clic derecho en una tarjeta para protegerla)"_u };
+    md::ui::PillButton abA { "A", "comparar: ajuste A" }, abB { "B", "comparar: ajuste B" };
+    md::ui::PillButton undoBtn { "deshacer", "deshace el último cambio"_u }, redoBtn { "rehacer", "rehace el cambio" };
 
     // Cards and centre band
     md::ui::ChainStrip strip;
+    md::ui::SignalFlow flow;
     md::ui::MatterVisualizer chamber;
     md::ui::ModulePanel modulePanel;
 
     // Macro bar
     md::ui::Knob macroColor, macroSpace, macroMotion, macroChaos;
     md::ui::Knob inputKnob, mixKnob, outputKnob;
-    md::ui::PillButton limiterBtn { "limit", "safety limiter at -0.3 dB: keeps feedback and random peaks from clipping" };
+    md::ui::PillButton limiterBtn { "límite"_u, "limitador de seguridad a -0.3 dB: evita que la retroalimentación y los picos al azar saturen"_u };
     md::ui::LevelMeter meter;
 
     std::unique_ptr<juce::ComponentBoundsConstrainer> constrainer;
