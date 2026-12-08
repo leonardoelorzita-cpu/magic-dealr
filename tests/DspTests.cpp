@@ -5,7 +5,9 @@
 #include "dsp/FxChain.h"
 #include "dsp/Analysis.h"
 #include "ui/MatterScene.h"
+#include "ui/FxColours.h"
 #include <iostream>
+#include <functional>
 
 using namespace md;
 
@@ -447,6 +449,68 @@ static void testChamber()
     for (int y = 14; y < 34; ++y) for (int x = 34; x < 62; ++x) maxCentre = juce::jmax (maxCentre, bright (x, y));
     expect (maxCentre > 0.5f, "the mass catches bright highlights (" + juce::String (maxCentre, 3) + ")");
     expect (bright (1, 1) < 0.08f, "the chamber background stays near black (" + juce::String (bright (1, 1), 3) + ")");
+
+    // Every law really reshapes the matter: each one alone changes the picture visibly.
+    auto render = [] (const md::ui::matter::Scene& sc)
+    {
+        juce::Image im (juce::Image::RGB, 192, 96, true);
+        md::ui::matter::renderCpu (sc, im);
+        return im;
+    };
+    auto difference = [] (const juce::Image& a, const juce::Image& b)
+    {
+        double sum = 0.0;
+        for (int y = 0; y < a.getHeight(); ++y)
+            for (int x = 0; x < a.getWidth(); ++x)
+            {
+                const auto p = a.getPixelAt (x, y), q = b.getPixelAt (x, y);
+                sum += std::abs (p.getFloatRed() - q.getFloatRed()) + std::abs (p.getFloatGreen() - q.getFloatGreen()) + std::abs (p.getFloatBlue() - q.getFloatBlue());
+            }
+        return (float) (sum / (3.0 * a.getWidth() * a.getHeight()));
+    };
+    md::ui::matter::Scene neutral;
+    neutral.time = 1.3f;   // the boil is mid-cycle
+    neutral.balls[0] = { 0.0f, 0.0f, 0.0f, 0.6f };
+    neutral.balls[1] = { 0.45f, 0.1f, 0.1f, 0.3f };
+    const auto base = render (neutral);
+    const std::pair<const char*, std::function<void (md::ui::matter::Scene&)>> laws[] {
+        { "saturation bubbles", [] (auto& sc) { sc.bubbles = 1.0f; sc.heat = 1.0f; } },
+        { "saturation spikes",  [] (auto& sc) { sc.spikes = 1.0f; sc.heat = 1.0f; } },
+        { "saturation facets",  [] (auto& sc) { sc.facets = 0.9f; sc.heat = 1.0f; } },
+        { "tape pores",         [] (auto& sc) { sc.pores = 1.0f; } },
+        { "tape wow",           [] (auto& sc) { sc.wow = 1.0f; } },
+        { "breaker freeze",     [] (auto& sc) { sc.freeze = 1.0f; sc.crystal = 0.55f; } },
+        { "breaker half-time",  [] (auto& sc) { sc.laminar = 1.0f; } },
+        { "pitch down",         [] (auto& sc) { sc.heavy = 1.0f; } },
+        { "reverb mist",        [] (auto& sc) { sc.fog = 1.0f; } },
+        { "delay ghosts",       [] (auto& sc) { sc.ghostGlow = 1.0f; sc.ghosts[0] = { 0.5f, 0.1f, 0.5f, 0.5f }; } },
+        { "sparkless shards",   [] (auto& sc) { sc.shards[0] = { 1.2f, 0.3f, 0.0f, 0.25f }; sc.shardRot[0] = { 1.0f, 0.0f, 1.0f, 0.0f }; } },
+        { "wider bridge",       [] (auto& sc) { sc.poles[0] = { -1.0f, 0.0f, 0.0f, 0.4f }; sc.poles[1] = { 1.0f, 0.0f, 0.0f, 0.4f };
+                                                sc.balls[2] = sc.poles[0]; sc.balls[3] = sc.poles[1]; sc.bridge = 0.12f; } },
+    };
+    for (auto& [name, apply] : laws)
+    {
+        auto sc = neutral;
+        apply (sc);
+        const float d = difference (base, render (sc));
+        std::cout << "    " << name << ": " << juce::String (d, 4) << std::endl;
+        expect (d > 0.003f, juce::String (name) + " changes the matter (" + juce::String (d, 4) + ")");
+    }
+
+    // An effect's colour goes into the glass: a red effect makes the mass redder than blue.
+    auto coloured = neutral;
+    coloured.fx[1] = { 1.0f, 0.05f, 0.05f, 1.0f };
+    coloured.fxMix[0] = 1.0f; coloured.fxMix[1] = 0.05f; coloured.fxMix[2] = 0.05f;
+    coloured.fxPresence = 1.0f;
+    const auto red = render (coloured);
+    float r = 0.0f, b = 0.0f;
+    for (int y = 28; y < 68; ++y) for (int x = 68; x < 124; ++x) { r += red.getPixelAt (x, y).getFloatRed(); b += red.getPixelAt (x, y).getFloatBlue(); }
+    expect (r > b * 1.3f, "the effect's colour tints the matter (red " + juce::String (r, 1) + ", blue " + juce::String (b, 1) + ")");
+
+    // Ten distinct colours (contrast on every skin is checked by tools/palette_check.py).
+    for (int i = 0; i < md::numModules; ++i)
+        for (int j = i + 1; j < md::numModules; ++j)
+            expect (md::ui::fxcolours::glow ((md::ModuleId) i) != md::ui::fxcolours::glow ((md::ModuleId) j), "each effect has its own colour");
 }
 
 int main()

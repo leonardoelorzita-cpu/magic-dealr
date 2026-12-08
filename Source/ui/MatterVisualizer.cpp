@@ -1,5 +1,7 @@
 #include "MatterVisualizer.h"
 #include "CustomLookAndFeel.h"
+#include "FxColours.h"
+#include <algorithm>
 
 namespace md::ui
 {
@@ -50,10 +52,11 @@ MatterVisualizer::~MatterVisualizer()
     glContext.detach();
 }
 
-void MatterVisualizer::setFocus (int groupIndex, const juce::String& moduleName)
+void MatterVisualizer::setFocus (int groupIndex, const juce::String& moduleName, juce::Colour moduleColour)
 {
     focusGroup = groupIndex;
     focusName = moduleName;
+    focusColour = moduleColour;
     repaint();
 }
 
@@ -81,9 +84,33 @@ void MatterVisualizer::advance (double seconds, int steps)
 //==============================================================================
 void MatterVisualizer::step (float dt)
 {
-    // Breaker bends time itself: half speed, frozen or running backwards. Reverb freeze almost stops it.
-    flowRate = follow (flowRate, physics.frozen ? 0.15f : physics.flow, dt, 0.08f, 0.08f);
+    realTime += dt;
+    const float heavy = juce::jmax (0.0f, -sDensity), light = juce::jmax (0.0f, sDensity);
+
+    // Breaker freezes solid at once and thaws a little slower; the other laws ease in.
+    sFreeze  = follow (sFreeze,  physics.freeze,  dt, 0.012f, 0.25f);
+    sLaminar = follow (sLaminar, physics.laminar, dt, 0.06f, 0.2f);
+    sReverse = follow (sReverse, physics.reverse, dt, 0.04f, 0.3f);
+    sTension = follow (sTension, physics.tension, dt, 0.2f, 0.2f);
+    sWow     = follow (sWow,     physics.wow,     dt, 0.3f, 0.3f);
+    sFlutter = follow (sFlutter, physics.flutter, dt, 0.2f, 0.2f);
+    sPores   = follow (sPores,   physics.pores,   dt, 0.3f, 0.3f);
+    sHeat    = follow (sHeat,    physics.heat,    dt, 0.15f, 0.3f);
+    sMono    = follow (sMono,    physics.monoBass, dt, 0.3f, 0.3f);
+    sFog     = follow (sFog,     physics.fog,     dt, 0.3f, 0.6f);
+    sGhosts  = follow (sGhosts,  physics.ghosts,  dt, 0.1f, 0.4f);
+    for (size_t i = 0; i < sColour.size(); ++i)
+        sColour[i] = follow (sColour[i], physics.colourAmount[i], dt, 0.12f, 0.35f);
+
+    // Time itself: breaker bends it (half speed, stopped, backwards), a solid freeze stops it,
+    // reverb freeze nearly stops it, and pitch makes it heavy and slow or light and quick.
+    float targetRate = (physics.frozen ? 0.15f : physics.flow) * (1.0f - sFreeze);
+    targetRate *= 1.0f - 0.45f * heavy + 0.6f * light;
+    flowRate = follow (flowRate, targetRate, dt, physics.freeze > 0.5f ? 0.01f : 0.08f, 0.08f);
     time += dt * flowRate;
+    // Particles move with time's speed; in reverse, gravity is turned upside down.
+    const float pdt = dt * juce::jlimit (0.0f, 1.6f, std::abs (flowRate));
+    const float gravitySign = flowRate < -0.05f ? -1.0f : 1.0f;
 
     Inputs in;
     if (getInputs) in = getInputs();
@@ -93,90 +120,155 @@ void MatterVisualizer::step (float dt)
     sMid   = follow (sMid,   in.mid,   dt, 0.05f, 0.28f);
     sHigh  = follow (sHigh,  in.high,  dt, 0.015f, 0.12f);
     sLevel = follow (sLevel, in.level, dt, 0.05f, 0.40f);
+    sLevelL = follow (sLevelL, in.levelL, dt, 0.04f, 0.3f);
+    sLevelR = follow (sLevelR, in.levelR, dt, 0.04f, 0.3f);
     sPan = follow (sPan, physics.pan, dt, 0.06f, 0.06f);
     sSquash = follow (sSquash, physics.squash, dt, 0.03f, 0.08f);
-    sPolarity = follow (sPolarity, physics.polarity, dt, 0.25f, 0.25f);
-    sDensity = follow (sDensity, physics.density, dt, 0.3f, 0.3f);
+    sPolarity = follow (sPolarity, physics.polarity, dt, 0.35f, 0.35f);
+    sDensity = follow (sDensity, physics.density, dt, 0.4f, 0.4f);
+    orbit += dt * (0.25f + 0.5f * sLevel) * sPolarity;
 
-    // The core: a heavy spring. More lows = more mass = more inertia.
+    // Reverse kicks in: the flow inverts at once, the mass is thrown up and the droplets turn back.
+    if (physics.reverse > 0.5f && ! wasReversed)
     {
-        const float tx = sPan * 0.9f;
-        const float ty = sDensity * 0.35f - sSquash * 0.15f + 0.05f * std::sin (time * 0.8f);
-        const float k = 16.0f / (1.0f + 2.5f * sLow);
+        coreVY += 2.4f;
+        for (auto& d : droplets) if (d.alive) { d.vx = -d.vx; d.vy = -d.vy; d.vz = -d.vz; }
+    }
+    wasReversed = physics.reverse > 0.5f;
+
+    // The core: a heavy spring. More lows = more mass = more inertia. Pitch down sinks it to the
+    // floor and slows it; pitch up lifts it and makes it twitch. Tape wow sways it like a slow pendulum.
+    {
+        float tx = sPan * 0.9f + sWow * 0.28f * std::sin (time * 0.9f) + sFlutter * 0.035f * std::sin (realTime * 23.0f);
+        float ty = (sDensity < 0.0f ? sDensity * 0.62f : sDensity * 0.5f) - sSquash * 0.15f + 0.05f * std::sin (time * 0.8f)
+                 + sFlutter * 0.03f * std::cos (realTime * 19.0f);
+        tx += light * 0.07f * std::sin (realTime * 17.3f) * std::sin (realTime * 5.1f);
+        ty += light * 0.06f * std::cos (realTime * 13.1f);
+        const float k = 16.0f / (1.0f + 2.5f * sLow) * (1.0f - 0.55f * heavy + 0.9f * light) * (1.0f - 0.97f * sFreeze);
         const float damp = 2.0f * std::sqrt (k) * 0.55f;
         coreVX += ((tx - coreX) * k - coreVX * damp) * dt;
         coreVY += ((ty - coreY) * k - coreVY * damp) * dt;
-        coreX += coreVX * dt;
-        coreY += coreVY * dt;
+        coreX += coreVX * dt * (1.0f - sFreeze);
+        coreY += coreVY * dt * (1.0f - sFreeze);
     }
+    recordTrail (dt);
 
-    // Rebotes: every hit throws a droplet off the core; it bounces off the chamber walls, then is pulled home.
+    // Rebotes: every hit throws a droplet off the core. It flies with its own speed, hits the chamber
+    // walls elastically (squashing flat on impact, stretching in flight), then comes home or dissolves.
     if (lastHits < 0 || physics.satellites <= 0.0f) lastHits = physics.hits;
     for (int k = 0; k < 2 && lastHits != physics.hits; ++k) { ++lastHits; spawnDroplet(); }
     lastHits = physics.hits;
 
     const float aspect = getHeight() > 0 ? (float) getWidth() / (float) getHeight() : 1.9f;
     const float wallX = 1.3f * aspect - 0.25f, wallY = 1.05f, wallZ = 0.9f;
+    const float restitution = 0.55f + 0.4f * physics.bounce;
     for (auto& d : droplets)
     {
         if (! d.alive) continue;
-        d.life += dt;
-        if (d.life < 1.7f)
-        {
-            d.vy -= 4.2f * dt;
-        }
-        else
+        d.life += pdt;
+        if (d.dissolves || d.life < 1.7f)
+            d.vy -= 4.2f * gravitySign * (1.0f + 0.6f * heavy - 0.5f * light) * pdt;
+        if (! d.dissolves && d.life >= 1.7f)
         {
             // Surface tension wins: the droplet is drawn back and merges into the mass.
-            d.vx += ((coreX - d.x) * 9.0f - d.vx * 3.5f) * dt;
-            d.vy += ((coreY - d.y) * 9.0f - d.vy * 3.5f) * dt;
-            d.vz += ((0.0f - d.z) * 9.0f - d.vz * 3.5f) * dt;
-            if (d.life > 3.2f) d.r *= std::exp (-dt * 3.0f);
+            d.vx += ((coreX - d.x) * 9.0f - d.vx * 3.5f) * pdt;
+            d.vy += ((coreY - d.y) * 9.0f - d.vy * 3.5f) * pdt;
+            d.vz += ((0.0f - d.z) * 9.0f - d.vz * 3.5f) * pdt;
+            if (d.life > 3.2f) d.r *= std::exp (-pdt * 3.0f);
         }
-        d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
-        auto bounce = [] (float& p, float& v, float limit)
+        if (d.dissolves && d.life > 1.0f)
+            d.r *= std::exp (-pdt * (1.2f + 2.5f * physics.fall));   // evaporates where it lands
+        d.x += d.vx * pdt; d.y += d.vy * pdt; d.z += d.vz * pdt;
+
+        float* pos[3] { &d.x, &d.y, &d.z };
+        float* vel[3] { &d.vx, &d.vy, &d.vz };
+        const float limits[3] { wallX - d.r, wallY - d.r, wallZ - d.r };
+        for (int a = 0; a < 3; ++a)
         {
-            if (p > limit && v > 0.0f) { p = limit; v = -v * 0.72f; }
-            if (p < -limit && v < 0.0f) { p = -limit; v = -v * 0.72f; }
-        };
-        bounce (d.x, d.vx, wallX - d.r);
-        bounce (d.y, d.vy, wallY - d.r);
-        bounce (d.z, d.vz, wallZ - d.r);
+            float& p = *pos[a];
+            float& v = *vel[a];
+            if ((p > limits[a] && v > 0.0f) || (p < -limits[a] && v < 0.0f))
+            {
+                p = juce::jlimit (-limits[a], limits[a], p);
+                d.sq[a] = juce::jmin (0.55f, d.sq[a] + std::abs (v) * 0.11f);   // splat against the wall
+                v = -v * restitution;
+            }
+            // The squash springs back with a damped wobble (overshoots into a stretch).
+            d.sqv[a] += (-d.sq[a] * 170.0f - d.sqv[a] * 9.0f) * dt;
+            d.sq[a] += d.sqv[a] * dt;
+        }
         if (d.r < 0.02f || d.life > 5.0f) d.alive = false;
+    }
+
+    // Sparkless: crystal shards break off the surface and levitate out into the stereo field.
+    shardAccumulator += dt * (1.5f + physics.sparkle * 6.0f) * (physics.sparkle > 0.01f ? 1.0f : 0.0f);
+    while (shardAccumulator >= 1.0f) { shardAccumulator -= 1.0f; spawnShard(); }
+    for (auto& sh : shards)
+    {
+        if (! sh.alive) continue;
+        sh.life -= pdt;
+        if (sh.life <= 0.0f) { sh.alive = false; continue; }
+        const float k = 1.0f - std::exp (-pdt * 1.4f);
+        sh.x += (sh.tx - sh.x) * k;
+        sh.y += (sh.ty + 0.12f * std::sin (time * 1.3f + sh.tx * 3.0f) - sh.y) * k;
     }
 
     // Sparks: highs shed micro-droplets, Sparkless makes grains of light, Tape leaves dust,
     // Delay / Reverb release reflections into the mist.
-    sparkAccumulator += dt * (sHigh * 22.0f + sLevel * 1.5f + physics.sparkle * 18.0f + (physics.ghosts + physics.fog * 0.5f) * 6.0f);
+    const float rateDroplets = sHigh * 22.0f + sLevel * 1.5f, rateGrains = physics.sparkle * 18.0f;
+    const float rateReflections = (physics.ghosts + physics.fog * 0.5f) * 6.0f;
+    sparkAccumulator += dt * (rateDroplets + rateGrains + rateReflections);
     dustAccumulator += dt * physics.dust * 6.0f;
     while (sparkAccumulator >= 1.0f)
     {
         sparkAccumulator -= 1.0f;
-        const float total = sHigh * 22.0f + sLevel * 1.5f + physics.sparkle * 18.0f + (physics.ghosts + physics.fog * 0.5f) * 6.0f;
-        const float r = random.nextFloat() * juce::jmax (0.001f, total);
-        spawnSpark (r < sHigh * 22.0f + sLevel * 1.5f ? 0 : (r < sHigh * 22.0f + sLevel * 1.5f + physics.sparkle * 18.0f ? 1 : 3));
+        const float r = random.nextFloat() * juce::jmax (0.001f, rateDroplets + rateGrains + rateReflections);
+        spawnSpark (r < rateDroplets ? 0 : (r < rateDroplets + rateGrains ? 1 : 3));
     }
     while (dustAccumulator >= 1.0f) { dustAccumulator -= 1.0f; spawnSpark (2); }
 
     for (auto& s : sparks)
     {
         if (! s.alive) continue;
-        s.life -= dt;
+        s.life -= pdt;
         if (s.life <= 0.0f) { s.alive = false; continue; }
         if (s.kind == 1)   // grains orbit the mass
         {
             const float dx = s.x - coreX, dz = s.z;
-            s.vx += (-dz * 1.2f - dx * 0.3f) * dt;
-            s.vz += (dx * 1.2f - dz * 0.3f) * dt;
+            s.vx += (-dz * 1.2f - dx * 0.3f) * pdt;
+            s.vz += (dx * 1.2f - dz * 0.3f) * pdt;
         }
         else if (s.kind == 0)
         {
-            s.vy += 0.3f * dt;
+            s.vy += 0.3f * gravitySign * pdt;
         }
-        s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+        const float dir = gravitySign;
+        s.x += s.vx * pdt * dir; s.y += s.vy * pdt * dir; s.z += s.vz * pdt * dir;
     }
 
     buildScene();
+}
+
+void MatterVisualizer::recordTrail (float dt)
+{
+    trailAccumulator += dt;
+    if (trailAccumulator < 1.0f / 60.0f) return;
+    trailAccumulator = 0.0f;
+    trailHead = (trailHead + 1) % (int) trail.size();
+    trail[(size_t) trailHead] = { coreX, coreY, 0.0f, realTime };
+}
+
+juce::Point<float> MatterVisualizer::trailAt (float secondsAgo, float& z) const
+{
+    // Where the core was `secondsAgo` (the newest sample at least that old).
+    const float when = realTime - secondsAgo;
+    for (int k = 0; k < (int) trail.size(); ++k)
+    {
+        const auto& p = trail[(size_t) ((trailHead - k + (int) trail.size()) % (int) trail.size())];
+        if (p.t <= when) { z = p.z; return { p.x, p.y }; }
+    }
+    z = 0.0f;
+    return { coreX, coreY };
 }
 
 void MatterVisualizer::spawnDroplet()
@@ -186,15 +278,38 @@ void MatterVisualizer::spawnDroplet()
         if (d.alive) continue;
         const float ang = random.nextFloat() * juce::MathConstants<float>::twoPi;
         const float coreR = 0.5f + 0.22f * sLow;
+        const float sign = flowRate < -0.05f ? -1.0f : 1.0f;
+        d = Ball();
         d.alive = true;
-        d.life = 0.0f;
+        d.dissolves = random.nextFloat() < physics.fall;
         d.x = coreX + std::cos (ang) * coreR * 0.8f;
-        d.y = coreY + 0.3f;
+        d.y = coreY + 0.3f * sign;
         d.z = std::sin (ang) * 0.2f;
-        d.vx = std::cos (ang) * (1.4f + random.nextFloat() * 1.6f);
-        d.vy = 2.2f + random.nextFloat() * 1.4f;
-        d.vz = (random.nextFloat() - 0.5f) * 1.2f;
-        d.r = 0.11f + 0.13f * physics.satellites * (0.7f + 0.5f * random.nextFloat());
+        const float kick = 1.0f + 0.6f * physics.bounce;
+        d.vx = std::cos (ang) * (1.6f + random.nextFloat() * 2.0f) * kick;
+        d.vy = (2.4f + random.nextFloat() * 1.6f) * sign * kick;
+        d.vz = (random.nextFloat() - 0.5f) * 1.6f;
+        d.r = 0.12f + 0.14f * physics.satellites * (0.7f + 0.5f * random.nextFloat());
+        return;
+    }
+}
+
+void MatterVisualizer::spawnShard()
+{
+    for (auto& sh : shards)
+    {
+        if (sh.alive) continue;
+        const float coreR = 0.5f + 0.22f * sLow;
+        const float side = random.nextBool() ? 1.0f : -1.0f;
+        const float a = random.nextFloat() * juce::MathConstants<float>::twoPi;
+        sh.alive = true;
+        sh.x = coreX + side * coreR * 0.7f;
+        sh.y = coreY + std::sin (a) * coreR * 0.6f;
+        sh.z = std::cos (a) * 0.3f;
+        sh.tx = coreX + side * (0.9f + 1.3f * random.nextFloat());    // out into the stereo field
+        sh.ty = coreY + (random.nextFloat() - 0.4f) * 1.3f;
+        sh.size = (0.07f + 0.09f * random.nextFloat()) * (0.75f + 0.5f * physics.sparkle);
+        sh.maxLife = sh.life = 1.6f + random.nextFloat() * 1.8f;
         return;
     }
 }
@@ -246,60 +361,217 @@ void MatterVisualizer::spawnSpark (int kind)
 
 void MatterVisualizer::buildScene()
 {
+    using namespace matter;
     auto& sc = scene;
     sc.time = time;
-    const auto acc = colours::accent;
-    sc.accent[0] = toLinear (acc.getFloatRed());
-    sc.accent[1] = toLinear (acc.getFloatGreen());
-    sc.accent[2] = toLinear (acc.getFloatBlue());
+    auto linear = [] (juce::Colour c, float* out) { out[0] = toLinear (c.getFloatRed()); out[1] = toLinear (c.getFloatGreen()); out[2] = toLinear (c.getFloatBlue()); };
+    linear (colours::accent, sc.accent);
     sc.low = sLow; sc.mid = sMid; sc.high = sHigh; sc.level = sLevel;
 
-    const float heat = physics.heat;
-    sc.heat = heat;
-    sc.fold = physics.heatMode == 1 ? heat : 0.0f;
-    sc.crystal = juce::jmax (physics.heatMode == 2 ? heat * 0.6f : 0.0f, physics.frozen ? 0.45f : 0.0f);
-    sc.frost = juce::jlimit (0.0f, 1.0f, physics.dust * 0.9f + physics.sparkle * 0.35f + physics.fog * 0.35f + (physics.frozen ? 0.4f : 0.0f));
-    sc.fog = juce::jlimit (0.0f, 1.0f, juce::jmax (physics.fog, physics.ghosts * 0.7f));
-    sc.iridescence = juce::jlimit (0.0f, 1.0f, 0.12f + heat * 0.55f + physics.layers * 0.35f + sLevel * 0.25f);
-    sc.squash = sSquash;
-    sc.sway = physics.currents * (std::sin (time * 0.7f) * 0.8f + 0.3f * std::sin (time * 5.3f));
-    sc.smoothK = 0.26f + 0.16f * sLow + 0.1f * sPolarity;
+    const float heavy = juce::jmax (0.0f, -sDensity), light = juce::jmax (0.0f, sDensity);
 
-    // Balls: core, three orbiting lobes (mids), two polarity lobes (wider), droplets (rebotes).
-    const float coreR = (0.5f + 0.2f * sLow + 0.1f * sLevel) * (1.0f - 0.18f * sDensity) * (1.0f - 0.35f * sPolarity);
-    sc.balls[0] = { coreX, coreY, 0.0f, coreR };
+    // ---- Colours: every running effect pours its colour into the matter (amount x mix),
+    // layered by its place in the chain.
+    {
+        std::array<std::pair<int, int>, numFx> active {};
+        int count = 0;
+        float total = 0.0f, mix[3] {};
+        for (int i = 0; i < numFx; ++i)
+        {
+            float rgb[3];
+            linear (fxcolours::glow ((ModuleId) i), rgb);
+            const float w = juce::jlimit (0.0f, 1.0f, sColour[(size_t) i]);
+            sc.fx[(size_t) i] = { rgb[0], rgb[1], rgb[2], w };
+            if (w > 0.001f)
+            {
+                active[(size_t) count++] = { physics.slot[(size_t) i], i };
+                total += w;
+                for (int c = 0; c < 3; ++c) mix[c] += rgb[c] * w;
+            }
+        }
+        std::sort (active.begin(), active.begin() + count);
+        for (int k = 0; k < count; ++k)
+            sc.fxLayer[(size_t) active[(size_t) k].second] = count > 1 ? (float) k / (float) (count - 1) : 0.5f;
+        for (int c = 0; c < 3; ++c) sc.fxMix[c] = total > 0.0f ? mix[c] / total : sc.accent[c];
+        sc.fxPresence = 1.0f - std::exp (-2.2f * total);
+        linear (fxcolours::glow (ModuleId::delay), sc.ghostColour);
+        linear (fxcolours::glow (ModuleId::reverb), sc.mistColour);
+        linear (fxcolours::glow (ModuleId::sparkless), sc.shardColour);
+    }
+
+    // ---- Surface and laws
+    sc.heat = sHeat;
+    sc.bubbles = physics.heatMode == 0 ? sHeat : 0.0f;
+    sc.spikes  = physics.heatMode == 1 ? sHeat : 0.0f;
+    sc.facets  = physics.heatMode == 2 ? sHeat * 0.9f : 0.0f;
+    sc.pores = sPores;
+    sc.crystal = juce::jmax (sFreeze * 0.55f, physics.frozen ? 0.12f : 0.0f);
+    sc.frost = juce::jlimit (0.0f, 1.0f, physics.dust * 0.7f + sPores * 0.3f + physics.sparkle * 0.25f + sFog * 0.2f + sFreeze * 0.5f);
+    sc.tension = sTension;
+    sc.wow = sWow;
+    sc.fog = juce::jlimit (0.0f, 1.0f, sFog);
+    sc.iridescence = juce::jlimit (0.0f, 1.0f, (0.12f + sHeat * 0.4f + sTension * 0.35f + sLevel * 0.25f) * (1.0f - 0.6f * sFreeze));
+    sc.squash = sSquash;
+    sc.sway = sWow * 0.4f * (std::sin (time * 0.7f) * 0.8f + 0.3f * std::sin (time * 5.3f));
+    sc.freeze = sFreeze;
+    sc.laminar = sLaminar;
+    sc.reverse = sReverse;
+    sc.mistFrozen = physics.frozen ? 1.0f : 0.0f;
+    sc.heavy = heavy;
+    sc.light = light;
+    sc.ghostGlow = sGhosts;
+    sc.smoothK = juce::jmax (0.12f, 0.26f + 0.16f * sLow + 0.18f * heavy - 0.08f * light - 0.1f * sTension + 0.06f * sFog);
+
+    for (auto& shape : sc.ballShape) shape = { 1.0f, 1.0f, 1.0f, 0.0f };
+    for (auto& c : sc.ballColour) c = { 0.0f, 0.0f, 0.0f, 0.0f };
+    for (auto& b : sc.balls) b = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+    // ---- The mass. Wider divides it (mitosis) into a left and a right body that orbit each other
+    // and swell with their own channel; with mono bass a heavy centre and a tense bridge hold them.
+    const float pol = sPolarity;
+    const float coreR = (0.5f + 0.2f * sLow + 0.1f * sLevel) * (1.0f + 0.35f * heavy - 0.2f * light) * (1.0f - 0.08f * sTension);
+    const float monoCore = coreR * 0.55f * sMono * (0.75f + 0.5f * sLow);
+    sc.balls[ball::core] = { coreX, coreY, 0.0f, juce::jmax (0.0f, coreR + (monoCore - coreR) * pol) };
+
+    const bool split = pol > 0.02f;
+    const float sep = 0.12f + 1.2f * pol;
+    const float sway = 0.55f * std::sin (orbit);
+    float side[2][3];
+    for (int s = 0; s < 2; ++s)
+    {
+        const float dir = s == 0 ? -1.0f : 1.0f;
+        side[s][0] = coreX + dir * sep * std::cos (sway);
+        side[s][1] = coreY + 0.08f * std::sin (time * 1.1f + dir);
+        side[s][2] = dir * sep * std::sin (sway) * 0.8f;
+        const float lvl = s == 0 ? sLevelL : sLevelR;
+        const float r = split ? (0.25f + (coreR * 0.82f - 0.25f) * pol) * (0.8f + 0.55f * lvl) : 0.0f;
+        sc.balls[(size_t) (ball::left + s)] = { side[s][0], side[s][1], side[s][2], r };
+        float rgb[3];
+        linear (fxcolours::glow (ModuleId::wider), rgb);
+        sc.ballColour[(size_t) (ball::left + s)] = { rgb[0], rgb[1], rgb[2], 0.35f * pol };
+    }
+    sc.bridge = split && pol > 0.12f ? sMono * (0.05f + 0.07f * sLow) * juce::jmin (1.0f, pol * 2.0f) : 0.0f;
+
+    // Three lobes orbit the mass (mids); split, they go with the left or right body.
     for (int i = 0; i < 3; ++i)
     {
         const float fi = (float) i;
+        const int home = i == 1 ? 1 : 0;
+        const float cx = coreX + (side[home][0] - coreX) * pol, cy = coreY + (side[home][1] - coreY) * pol, cz = side[home][2] * pol;
+        const float rr = coreR * (1.0f - 0.35f * pol);
         const float th = time * (0.35f + 0.25f * sMid) * (1.0f + 0.3f * fi) + fi * 2.1f;
-        const float o = coreR * (0.95f + 0.35f * sMid + 0.3f * std::sin (time * 0.45f + fi * 2.3f));   // lobes split off and merge back
-        sc.balls[(size_t) (1 + i)] = { coreX + std::cos (th) * o, coreY + std::sin (th * 0.8f + fi) * o * 0.55f, std::sin (th) * o * 0.8f,
-                                      coreR * (0.42f + 0.15f * sMid + 0.08f * std::sin (time * 1.3f + fi * 1.7f)) };
-    }
-    const bool poles = sPolarity > 0.02f;
-    for (int side = 0; side < 2; ++side)
-    {
-        const float dir = side == 0 ? -1.0f : 1.0f;
-        sc.balls[(size_t) (4 + side)] = { coreX + dir * (0.3f + 1.05f * sPolarity), coreY + 0.04f * std::sin (time + dir), 0.0f,
-                                         poles ? 0.3f + 0.24f * sPolarity : 0.0f };
-    }
-    for (int i = 0; i < maxDroplets; ++i)
-    {
-        const auto& d = droplets[(size_t) i];
-        sc.balls[(size_t) (6 + i)] = { d.x, d.y, d.z, d.alive ? d.r : 0.0f };
+        const float o = rr * (0.95f + 0.35f * sMid + 0.3f * std::sin (time * 0.45f + fi * 2.3f));
+        sc.balls[(size_t) (ball::lobes + i)] = { cx + std::cos (th) * o, cy + std::sin (th * 0.8f + fi) * o * 0.55f, cz + std::sin (th) * o * 0.8f,
+                                                 rr * (0.42f + 0.15f * sMid + 0.08f * std::sin (time * 1.3f + fi * 1.7f)) };
     }
 
-    for (size_t i = 0; i < sparks.size(); ++i)
+    // ---- Rebotes droplets, squashed on impact and stretched by their speed, in rebotes' colour.
     {
-        const auto& s = sparks[i];
-        float power = 0.0f;
-        if (s.alive)
+        float rgb[3];
+        linear (fxcolours::glow (ModuleId::rebotes), rgb);
+        for (int i = 0; i < maxDroplets; ++i)
         {
-            const float l = s.life / s.maxLife;
-            power = s.kind == 1 ? s.power * 4.0f * l * (1.0f - l) : s.power * juce::jmin (1.0f, l * 1.5f);
+            const auto& d = droplets[(size_t) i];
+            const size_t b = (size_t) (ball::droplets + i);
+            if (! d.alive) continue;
+            sc.balls[b] = { d.x, d.y, d.z, d.r };
+            const float speed = std::sqrt (d.vx * d.vx + d.vy * d.vy + d.vz * d.vz);
+            const float stretch = juce::jmin (0.4f, speed * 0.06f);
+            const float v[3] { d.vx, d.vy, d.vz };
+            float sxyz[3];
+            for (int a = 0; a < 3; ++a)
+                sxyz[a] = 1.0f + stretch * (speed > 0.001f ? std::abs (v[a]) / speed : 0.0f);
+            for (int a = 0; a < 3; ++a)
+            {
+                const float q = juce::jlimit (-0.4f, 0.6f, d.sq[a]);
+                for (int o = 0; o < 3; ++o) sxyz[o] *= o == a ? 1.0f - q : 1.0f + 0.5f * q;
+            }
+            const float volume = std::cbrt (juce::jmax (0.01f, sxyz[0] * sxyz[1] * sxyz[2]));
+            sc.ballShape[b] = { sxyz[0] / volume, sxyz[1] / volume, sxyz[2] / volume, 0.0f };
+            sc.ballColour[b] = { rgb[0], rgb[1], rgb[2], 0.9f };
         }
-        sc.sparks[i] = { s.x, s.y, s.z, power };
     }
+
+    // ---- Sparkless shards
+    for (size_t i = 0; i < shards.size(); ++i)
+    {
+        const auto& sh = shards[i];
+        if (! sh.alive) { sc.shards[i] = { 0.0f, 0.0f, 0.0f, 0.0f }; continue; }
+        const float l = sh.life / sh.maxLife;
+        sc.shards[i] = { sh.x, sh.y, sh.z, sh.size * juce::jmin (1.0f, 4.0f * l * (1.0f - l) * 1.6f) };
+        const float fi = (float) i, spinA = time * (0.7f + 0.13f * fi) + fi * 1.7f, spinB = spinA * 0.6f + fi;
+        sc.shardRot[i] = { std::cos (spinA), std::sin (spinA), std::cos (spinB), std::sin (spinB) };
+    }
+
+    // ---- Delay ghosts: copies of the mass where it was a moment ago, deeper in the chamber.
+    {
+        const int count = sGhosts > 0.01f ? juce::jlimit (1, numGhosts, 1 + juce::roundToInt (physics.echoes * 3.5f)) : 0;
+        for (int g = 0; g < numGhosts; ++g)
+        {
+            if (g >= count) { sc.ghosts[(size_t) g] = { 0.0f, 0.0f, 0.0f, 0.0f }; continue; }
+            const float k = (float) (g + 1);
+            float z;
+            const auto p = trailAt (0.18f * k, z);
+            const float sideStep = physics.pingPong ? ((g % 2 == 0) ? -0.45f : 0.45f) * k : 0.22f * k;
+            sc.ghosts[(size_t) g] = { p.x + sideStep, p.y + 0.1f * k, z + 0.45f * k, coreR * (0.95f - 0.09f * k) };
+        }
+    }
+
+    // ---- Sparks, coloured by what made them.
+    {
+        float grain[3], dust[3], echo[3], mixC[3];
+        linear (fxcolours::glow (ModuleId::sparkless), grain);
+        linear (fxcolours::glow (ModuleId::tape), dust);
+        for (int c = 0; c < 3; ++c)
+        {
+            echo[c] = 0.5f * (sc.ghostColour[c] + sc.mistColour[c]);
+            mixC[c] = sc.accent[c] + (sc.fxMix[c] - sc.accent[c]) * sc.fxPresence;
+        }
+        for (size_t i = 0; i < sparks.size(); ++i)
+        {
+            const auto& s = sparks[i];
+            float power = 0.0f;
+            if (s.alive)
+            {
+                const float l = s.life / s.maxLife;
+                power = s.kind == 1 ? s.power * 4.0f * l * (1.0f - l) : s.power * juce::jmin (1.0f, l * 1.5f);
+            }
+            sc.sparks[i] = { s.x, s.y, s.z, power };
+            const float* c = s.kind == 1 ? grain : (s.kind == 2 ? dust : (s.kind == 3 ? echo : mixC));
+            sc.sparkColour[i] = { c[0], c[1], c[2], 0.0f };
+        }
+    }
+
+    // ---- Pack the live entries at the start of each array: the shader loops stop at the counts.
+    sc.poles[0] = sc.balls[ball::left];
+    sc.poles[1] = sc.balls[ball::right];
+    {
+        int n = 1;   // the core stays in slot 0 (the colour veins flow around it)
+        for (int i = 1; i < numBalls; ++i)
+        {
+            if (sc.balls[(size_t) i][3] <= 0.001f) continue;
+            sc.balls[(size_t) n] = sc.balls[(size_t) i];
+            sc.ballShape[(size_t) n] = sc.ballShape[(size_t) i];
+            sc.ballColour[(size_t) n] = sc.ballColour[(size_t) i];
+            ++n;
+        }
+        sc.ballCount = n;
+    }
+    auto pack = [] (auto& list, auto&... parallel)
+    {
+        int n = 0;
+        for (size_t i = 0; i < list.size(); ++i)
+        {
+            if (list[i][3] <= 0.001f) continue;
+            list[(size_t) n] = list[i];
+            ((parallel[(size_t) n] = parallel[i]), ...);
+            ++n;
+        }
+        return n;
+    };
+    sc.shardCount = pack (sc.shards, sc.shardRot);
+    sc.ghostCount = pack (sc.ghosts);
+    sc.sparkCount = pack (sc.sparks, sc.sparkColour);
 
     const juce::SpinLock::ScopedLockType lock (sceneLock);
     renderScene = sc;
@@ -345,17 +617,52 @@ void MatterVisualizer::renderOpenGL()
         sc = renderScene;
     }
 
+    // Adaptive quality: frames arrive at the display rate while the GPU keeps up. When they come
+    // late, the raymarch takes fewer and longer steps; when there is room again, it climbs back.
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (lastFrameMs > 0.0)
+        {
+            const double interval = juce::jlimit (1.0, 200.0, now - lastFrameMs);
+            frameMs += (interval - frameMs) * 0.08;
+            if (frameMs > 24.0)      gpuQuality = juce::jmax (0.25f, gpuQuality - 0.02f);
+            else if (frameMs < 18.0) gpuQuality = juce::jmin (1.0f, gpuQuality + 0.005f);
+        }
+        lastFrameMs = now;
+        sc.quality = gpuQuality;
+    }
+
     shader->use();
     const auto id = shader->getProgramID();
-    glUniform2f (glGetUniformLocation (id, "uRes"), (GLfloat) w, (GLfloat) h);
-    glUniform1f (glGetUniformLocation (id, "uTime"), sc.time);
-    glUniform3f (glGetUniformLocation (id, "uAccent"), sc.accent[0], sc.accent[1], sc.accent[2]);
-    glUniform4f (glGetUniformLocation (id, "uBands"), sc.low, sc.mid, sc.high, sc.level);
-    glUniform4f (glGetUniformLocation (id, "uLook"), sc.heat, sc.fold, sc.crystal, sc.frost);
-    glUniform4f (glGetUniformLocation (id, "uAir"), sc.fog, sc.iridescence, sc.squash, sc.sway);
-    glUniform1f (glGetUniformLocation (id, "uK"), sc.smoothK);
-    glUniform4fv (glGetUniformLocation (id, "uBalls"), matter::numBalls, sc.balls[0].data());
-    glUniform4fv (glGetUniformLocation (id, "uSparks"), matter::numSparks, sc.sparks[0].data());
+    auto loc = [id] (const char* name) { return glGetUniformLocation (id, name); };
+    glUniform2f (loc ("uRes"), (GLfloat) w, (GLfloat) h);
+    glUniform1f (loc ("uTime"), sc.time);
+    glUniform3f (loc ("uAccent"), sc.accent[0], sc.accent[1], sc.accent[2]);
+    glUniform4f (loc ("uBands"), sc.low, sc.mid, sc.high, sc.level);
+    glUniform4f (loc ("uSurf"), sc.bubbles, sc.spikes, sc.facets, sc.pores);
+    glUniform4f (loc ("uSurf2"), sc.crystal, sc.frost, sc.tension, sc.wow);
+    glUniform4f (loc ("uAir"), sc.fog, sc.iridescence, sc.squash, sc.sway);
+    glUniform4f (loc ("uFlow"), sc.freeze, sc.laminar, sc.reverse, sc.mistFrozen);
+    glUniform4f (loc ("uGrav"), sc.heavy, sc.light, sc.bridge, sc.ghostGlow);
+    glUniform1f (loc ("uHeat"), sc.heat);
+    glUniform1f (loc ("uK"), sc.smoothK);
+    glUniform1f (loc ("uQuality"), sc.quality);
+    glUniform4f (loc ("uCounts"), (GLfloat) sc.ballCount, (GLfloat) sc.shardCount, (GLfloat) sc.ghostCount, (GLfloat) sc.sparkCount);
+    glUniform4fv (loc ("uPoles"), 2, sc.poles[0].data());
+    glUniform4fv (loc ("uBalls"), matter::numBalls, sc.balls[0].data());
+    glUniform4fv (loc ("uBallShape"), matter::numBalls, sc.ballShape[0].data());
+    glUniform4fv (loc ("uBallCol"), matter::numBalls, sc.ballColour[0].data());
+    glUniform4fv (loc ("uShards"), matter::numShards, sc.shards[0].data());
+    glUniform4fv (loc ("uShardRot"), matter::numShards, sc.shardRot[0].data());
+    glUniform4fv (loc ("uGhosts"), matter::numGhosts, sc.ghosts[0].data());
+    glUniform4fv (loc ("uSparks"), matter::numSparks, sc.sparks[0].data());
+    glUniform4fv (loc ("uSparkCol"), matter::numSparks, sc.sparkColour[0].data());
+    glUniform4fv (loc ("uFx"), matter::numFx, sc.fx[0].data());
+    glUniform1fv (loc ("uFxLayer"), matter::numFx, sc.fxLayer.data());
+    glUniform4f (loc ("uFxMix"), sc.fxMix[0], sc.fxMix[1], sc.fxMix[2], sc.fxPresence);
+    glUniform3f (loc ("uGhostCol"), sc.ghostColour[0], sc.ghostColour[1], sc.ghostColour[2]);
+    glUniform3f (loc ("uMistCol"), sc.mistColour[0], sc.mistColour[1], sc.mistColour[2]);
+    glUniform3f (loc ("uShardCol"), sc.shardColour[0], sc.shardColour[1], sc.shardColour[2]);
 
     const auto position = glGetAttribLocation (id, "position");
     glBindBuffer (GL_ARRAY_BUFFER, vertexBuffer);
@@ -398,7 +705,9 @@ void MatterVisualizer::paint (juce::Graphics& g)
         const int h = juce::jmax (8, juce::roundToInt ((float) getHeight() * res));
         if (cpuImage.getWidth() != w || cpuImage.getHeight() != h)
             cpuImage = juce::Image (juce::Image::RGB, w, h, false);
-        matter::renderCpu (scene, cpuImage);
+        auto cpuScene = scene;
+        cpuScene.quality = offscreen ? 1.0f : 0.5f;
+        matter::renderCpu (cpuScene, cpuImage);
 
         juce::Graphics::ScopedSaveState save (g);
         juce::Path clip;
@@ -449,7 +758,7 @@ void MatterVisualizer::paintOverlay (juce::Graphics& g)
         CustomLookAndFeel::drawSpacedText (g, "MATTER CHAMBER", line, font, 1.6f, juce::Justification::centredLeft);
         if (focusGroup >= 0)
         {
-            g.setColour (accent.brighter (0.6f).withAlpha (0.85f));
+            g.setColour ((focusColour.isTransparent() ? accent.brighter (0.6f) : focusColour).withAlpha (0.9f));
             g.drawText (focusName + "  ·  " + lawOf (focusGroup), line, juce::Justification::centredRight);
         }
     }

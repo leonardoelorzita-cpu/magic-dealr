@@ -1,4 +1,5 @@
 #include "Panels.h"
+#include "FxColours.h"
 
 namespace md::ui
 {
@@ -83,6 +84,11 @@ void ModulePanel::setModule (ModuleId id, juce::Component* readoutParent)
     showPage (false);
 }
 
+void ModulePanel::refresh()
+{
+    if (processor.isModuleOn (current) != shownOn) repaint();
+}
+
 int ModulePanel::countControls (bool advanced) const
 {
     int n = 0;
@@ -142,18 +148,35 @@ void ModulePanel::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat().reduced (20.0f, 14.0f);
     auto header = r.removeFromTop (84.0f).withTrimmedRight (86.0f);
 
-    g.setColour (colours::text);
-    g.setFont (panelFont (*this, 26.0f));
-    g.drawText (mod.name, header.removeFromTop (34.0f), juce::Justification::centredLeft, true);
+    const auto hue = fxcolours::forSkin (current);
+    const bool isOn = processor.isModuleOn (current);
+    shownOn = isOn;
 
-    // Group tag
+    // Name: lit in the effect's colour while it runs, with a soft glow behind the letters.
+    auto titleArea = header.removeFromTop (34.0f);
+    const auto titleFont = panelFont (*this, 26.0f, isOn ? CustomLookAndFeel::Weight::Regular : CustomLookAndFeel::Weight::Light);
+    if (isOn && ! fxcolours::isLightSkin())
+    {
+        juce::GlyphArrangement glyphs;
+        glyphs.addLineOfText (titleFont, mod.name, titleArea.getX(), titleArea.getCentreY() + titleFont.getAscent() * 0.38f);
+        juce::Path letters;
+        glyphs.createPath (letters);
+        juce::DropShadow (fxcolours::glow (current).withAlpha (0.55f), 14, {}).drawForPath (g, letters);
+    }
+    g.setColour (isOn ? hue : colours::text);
+    g.setFont (titleFont);
+    g.drawText (mod.name, titleArea, juce::Justification::centredLeft, true);
+
+    // Group tag, in the effect's colour
     {
         const auto tag = juce::String (groupName (mod.group)).toUpperCase();
         const auto f = panelFont (*this, 10.5f, CustomLookAndFeel::Weight::Medium);
         auto pill = header.removeFromTop (20.0f).withWidth (juce::GlyphArrangement::getStringWidth (f, tag) + 1.6f * (float) tag.length() + 20.0f);
-        g.setColour (colours::accent.withAlpha (0.14f));
+        g.setColour (hue.withAlpha (isOn ? 0.18f : 0.10f));
         g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
-        g.setColour (colours::accent);
+        g.setColour (hue.withAlpha (isOn ? 0.9f : 0.45f));
+        g.drawRoundedRectangle (pill.reduced (0.5f), pill.getHeight() * 0.5f, 1.0f);
+        g.setColour (isOn ? hue : hue.interpolatedWith (colours::textDim, 0.4f));
         CustomLookAndFeel::drawSpacedText (g, tag, pill.reduced (10.0f, 0.0f), f, 1.6f, juce::Justification::centredLeft);
     }
 

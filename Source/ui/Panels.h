@@ -16,6 +16,8 @@ public:
     void setModule (ModuleId id, juce::Component* readoutParent);
     ModuleId getModule() const noexcept { return current; }
     void setMorePage (bool more) { showPage (more); }
+    /** Repaints when the effect is switched on or off (the name lights up in its colour). */
+    void refresh();
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -36,7 +38,7 @@ private:
     MagicDealrAudioProcessor& processor;
     ModuleId current = ModuleId::rebotes;
     std::vector<Control> controls;
-    bool showingMore = false;
+    bool showingMore = false, shownOn = false;
     PillButton onButton { "on", "switch this effect on or off" };
     PillButton moreButton { "more", "fine tuning of this effect" };
 };

@@ -26,23 +26,50 @@ Además: **low cut / high cut master**, latencia dinámica (solo cuentan los efe
 
 ## Cómo se usa
 
-- **Tarjetas**: el punto enciende o apaga el efecto; la mini perilla es su cantidad. Clic en la tarjeta para abrirla en el panel central. **Mantén presionada y arrastra** para cambiar el orden de la cadena (el audio se cruza sin clics). Clic derecho: encender, **lock from dice**, reset.
+- **Tarjetas**: cada efecto tiene su color (ver abajo) en un borde brilloso de 1.5 px: casi apagado cuando el efecto no suena, luminoso cuando está encendido (más intenso cuanto más trabaja) o abierto en el panel central. El punto enciende o apaga el efecto; la mini perilla es su cantidad. Clic en la tarjeta para abrirla en el panel central. **Mantén presionada y arrastra** para cambiar el orden de la cadena (el audio se cruza sin clics). Clic derecho: encender, **lock from dice**, reset.
 - **Macros** (`color`, `space`, `motion`, `chaos`): cada una suma a la cantidad de varios efectos a la vez (mapa en `Resources/data/macros.json`). El anillo de acento alrededor de una perilla muestra cuánto recibe realmente el efecto.
 - **dice**: una variación nueva de los efectos encendidos y sin candado, dentro de rangos musicales.
 - **A / B** para comparar, **undo / redo** por gesto, presets por carpeta y **save** para los tuyos (`Documentos/w Dealr/Magic Dealr/Presets`, `.mdpreset`).
 - **input / mix / output** y **limit**: limitador de seguridad a −0.3 dBFS para que el feedback o el azar nunca saturen.
 - **≡ w Dealr**: skins (Graphite Violet, Midnight, Ultraviolet Ember, Harbor Blue) y color de acento.
 
+### Colores de los efectos
+
+Un tono por efecto, repartidos en el círculo cromático para que ninguno se parezca a otro. **glow** es el tono luminoso (skins oscuros y la Cámara de Materia), **ink** el mismo matiz profundo para el skin claro. En un skin donde un tono no llega a 3:1 de contraste sobre la tarjeta, se aclara (u oscurece) solo lo necesario. `python3 tools/palette_check.py` verifica contraste y distancia perceptual contra los cuatro skins.
+
+| Efecto | Glow | Ink | Por qué |
+|---|---|---|---|
+| rebotes | `#DAFF41` lima | `#505400` | energía elástica, el tono que el ojo detecta más rápido, como un transitorio |
+| breaker | `#FF4D4F` rojo señal | `#A11600` | corte, gate, parada brusca |
+| pitch | `#FF54BB` magenta | `#A1004D` | el color que no está en el espectro: luz "transpuesta" |
+| saturation | `#FF9835` naranja incandescente | `#8A3800` | filamento de válvula, calor, armónicos |
+| tape+noise | `#FFD743` oro envejecido | `#704900` | óxido de cinta, calidez gastada |
+| enhancer | `#4FFF9B` menta | `#005C30` | claridad y presencia que corta la mezcla |
+| sparkless | `#86FFFD` aqua hielo | `#005958` | cristales, brillo, agudos finísimos |
+| delay | `#4DB8FF` azur | `#00538A` | distancia, ecos que viajan por el aire |
+| reverb | `#6073FF` índigo | `#001EFF` | la profundidad de un espacio grande y oscuro |
+| wider | `#BF6BFF` violeta | `#7400CC` | el borde del espectro visible: lo más abierto |
+
+Lo que da calor vive en tonos cálidos, lo que da espacio en tonos fríos (más lejos = más azul), y **movement** usa los tres más vibrantes. Para cambiar un color: `Source/ui/FxColours.cpp`.
+
 ### La Cámara de Materia
 
-Un solo visualizador en 3D: una sustancia de **obsidiana líquida / vidrio iridiscente / ferrofluido** dentro de una cámara de contención negra. Es un **fragment shader GLSL** (OpenGL solo en ese componente, el resto de la UI sigue igual) que hace raymarching de un campo de distancia con hasta 10 metaballs unidas con *smooth minimum*: tensión superficial real, puentes líquidos y gotas que se separan y vuelven a unirse. Fresnel, reflejos especulares nítidos, iridiscencia de película delgada, esmerilado, halo volumétrico y chispas en suspensión.
+Un solo visualizador en 3D: una sustancia de **obsidiana líquida / vidrio dicroico / ferrofluido** dentro de una cámara de contención negra. Es un **fragment shader GLSL** (OpenGL solo en ese componente) que hace raymarching de un campo de distancia con hasta 16 metaballs unidas con *smooth minimum*, más cristales, fantasmas y niebla volumétrica.
 
-- **Graves**: radio e inercia del núcleo. **Medios**: ondas orgánicas en la superficie. **Agudos**: vibración fina y micro-gotas brillantes.
-- **Rebotes** lanza gotas que rebotan contra las paredes y regresan; **Breaker** dobla el tiempo y aplasta o empuja la masa; **Pitch** la hace flotar o hundirse.
-- **Saturation** la calienta (incandescencia, iridiscencia, crestas afiladas en fold, cristal en bit); **Tape** la mece y la esmerila con polvo; **Enhancer** sube la iridiscencia.
-- **Reverb / Delay / Sparkless** envuelven el núcleo en niebla, reflejos y granos de luz; **Wider** separa dos lóbulos unidos por un puente central.
+- **Graves**: radio e inercia del núcleo. **Medios**: ondas orgánicas. **Agudos**: vibración fina y micro-gotas.
+- **Color**: cada efecto encendido vierte su color en el vidrio según `amount × mix`. Varios a la vez conviven como **vetas líquidas** que fluyen con la masa, en **capas según el orden de la cadena** (los primeros en el núcleo, los últimos en la piel) y con un **borde dicroico** que toma el color de las capas exteriores.
+- **Wider**: **mitosis**. La masa se divide en dos cuerpos L/R que orbitan y crecen con su propio canal. Con **mono bass** queda un núcleo central pesado y un **puente líquido tenso** que los une.
+- **Saturation**: `tube`/`tape` hierve en **ampollas** que crecen y revientan; `diode`/`fold` saca **púas de ferrofluido** que se disparan con los agudos; `bit` se corta en **facetas** y bloques escalonados.
+- **Tape+Noise**: piel **porosa y erosionada** (micro-cráteres de ruido celular y grano), bamboleo lento (wow) y temblor rápido (flutter).
+- **Enhancer**: tensión superficial: ondas más quietas, unión más nítida, núcleo denso y brillante, especulares más finos.
+- **Rebotes**: **gotas satélite** con velocidad propia que **rebotan elásticamente** en las paredes, se **aplastan al impactar** y se estiran al volar; con `fall` bajo regresan a la masa, con `fall` alto se evaporan. `bounce` controla la elasticidad.
+- **Breaker**: *gate* (trance, chop, stutter end) y *tape stop* **congelan** la materia al instante (hielo sólido, tiempo detenido); *half-time* la estira en **láminas** que se deslizan; *reverse* **invierte el flujo**: se retuerce, salta hacia arriba y la gravedad se da vuelta.
+- **Pitch**: hacia abajo la materia se vuelve **enorme, pesada y lenta**, cae y se extiende en el **suelo**; hacia arriba se vuelve **ligera, flotante y nerviosa**.
+- **Sparkless**: desprende **cristales** que levitan hacia los lados del campo estéreo.
+- **Delay**: **copias fantasma** de la masa, donde estuvo hace un momento, más al fondo de la cámara (en ping-pong alternan de lado).
+- **Reverb**: disuelve los bordes en **neblina volumétrica**; en *freeze* la nube se **cristaliza** en el aire.
 
-Sin OpenGL (herramienta Snapshot o una máquina donde el shader no corre) la misma escena se calcula por CPU (`Source/ui/MatterScene.cpp`).
+Si la GPU se queda atrás, el shader baja su calidad solo (menos pasos, más largos) y la recupera cuando hay margen. Sin OpenGL (herramienta Snapshot o una máquina donde el shader no corre) la misma escena se calcula por CPU (`Source/ui/MatterScene.cpp`).
 
 ---
 
@@ -72,10 +99,10 @@ cmake --build build --config Release --target MagicDealr_VST3 MagicDealr_Standal
 |---|---|---|
 | `MAGIC_DEALR_COPY_PLUGIN` | `OFF` | Copia el `.vst3` a la carpeta del sistema al compilar. |
 | `MAGIC_DEALR_BUILD_TESTS` | `ON` | Compila `MagicDealrTests` (se ejecuta con `ctest`). |
-| `MAGIC_DEALR_BUILD_TOOLS` | `OFF` | `MagicDealrSnapshot`: renderiza la interfaz a PNG sin ventana (`--skin N --preset N --select N --scale S`). |
+| `MAGIC_DEALR_BUILD_TOOLS` | `OFF` | `MagicDealrSnapshot`: renderiza la interfaz a PNG sin ventana (`--skin N --preset N --select N --scale S`, `--set sat_on=1 --set sat_mode=3`, `--chamber` solo la cámara, `--scene f.json` sus uniforms). |
 | `JUCE_DIR` | — | Usar una copia local de JUCE. |
 
-Las pruebas cubren el orden de la cadena, los fundidos de encendido, la mezcla por efecto, el reordenamiento sin clics, el limitador, la separación de bandas, macros, presets, candados, dados, A/B, undo y guardar/cargar el estado.
+Las pruebas cubren que cada ley de la cámara cambie la materia y que el color de un efecto llegue al vidrio, el orden de la cadena, los fundidos de encendido, la mezcla por efecto, el reordenamiento sin clics, el limitador, la separación de bandas, macros, presets, candados, dados, A/B, undo y guardar/cargar el estado.
 
 ## Estructura
 
@@ -86,13 +113,14 @@ Source/
                Effects.h + ColorEffects / SpaceEffects / MovementEffects (los 10 motores),
                DspUtil (filtros, líneas de retardo, ruido), Analysis (bandas, limitador)
   ui/          CustomLookAndFeel y Widgets (estética w Dealr), ChainStrip (tarjetas),
-               MatterVisualizer (física de la Cámara de Materia), MatterScene (shader GLSL + respaldo CPU),
+               FxColours (color de cada efecto), MatterVisualizer (física de la Cámara de Materia),
+               MatterScene (shader GLSL + respaldo CPU),
                Panels (efecto seleccionado, medidores)
   PluginProcessor / PluginEditor / Parameters / PresetManager
 Resources/data presets.json, macros.json
 Resources/fonts Poppins (SIL Open Font License)
 tests/         DspTests.cpp
-tools/         Snapshot.cpp
+tools/         Snapshot.cpp, palette_check.py
 ```
 
 Para agregar un efecto: implementa `md::FxModule` (todo se reserva en `prepare`, nada en `process`), regístralo con `FxChain::setModule` y añade sus parámetros con el prefijo de su tarjeta (`sat_`, `rbt_`...).

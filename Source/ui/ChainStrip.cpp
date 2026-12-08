@@ -1,5 +1,6 @@
 #include "ChainStrip.h"
 #include "Widgets.h"
+#include "FxColours.h"
 
 namespace md::ui
 {
@@ -24,6 +25,7 @@ ModuleCard::ModuleCard (MagicDealrAudioProcessor& p, ModuleId moduleId)
     amount.setRotaryParameters (-2.35f, 2.35f, true);
     amount.setMouseDragSensitivity (180);
     amount.setTooltip ("amount");
+    amount.getProperties().set ("tint", true);   // the mini knob's ring takes the effect's colour
     addAndMakeVisible (amount);
     amountAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
         processor.getState(), params::amountId (id), amount);
@@ -52,6 +54,8 @@ void ModuleCard::refresh()
     const bool nowOn = processor.isModuleOn (id);
     const bool nowLocked = processor.isLocked (id);
     const float eff = processor.getEffectiveAmount (id);
+    if (std::abs (eff - shownAmount) > 0.01f) { shownAmount = eff; repaint(); }
+    amount.getProperties().set ("tintColour", (juce::int64) fxcolours::forSkin (id).getARGB());
 
     auto& props = amount.getProperties();
     const float shownMod = props.contains ("mod") ? (float) props["mod"] : -1.0f;
@@ -59,6 +63,12 @@ void ModuleCard::refresh()
     {
         props.set ("mod", nowOn ? eff : (float) amount.getValue());
         amount.repaint();
+    }
+
+    if (! isShowing())   // off screen (snapshot tool): no animation, show the final state
+    {
+        glow = nowOn ? 1.0f : 0.0f;
+        selGlow = selected ? 1.0f : 0.0f;
     }
 
     if (nowOn != on || nowLocked != locked)
@@ -84,6 +94,13 @@ bool ModuleCard::animate (float dt)
     if (std::abs (glow - glowTarget) > 0.002f)
     {
         glow += (glowTarget - glow) * (1.0f - std::exp (-dt * 10.0f));
+        moving = true;
+    }
+
+    const float selTarget = selected ? 1.0f : 0.0f;
+    if (std::abs (selGlow - selTarget) > 0.002f)
+    {
+        selGlow += (selTarget - selGlow) * (1.0f - std::exp (-dt * 12.0f));
         moving = true;
     }
 
@@ -115,22 +132,26 @@ void ModuleCard::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced ((float) shadowPad);
     const float radius = 14.0f;
+    const bool lightSkin = fxcolours::isLightSkin();
+    const auto hue = fxcolours::forSkin (id);                              // readable tone: light, label
+    const auto edgeHue = lightSkin ? fxcolours::ink (id) : fxcolours::glow (id);
+
+    // How lit the card is: on (by how hard the effect works) or open in the panel.
+    const float onLight = glow * (0.62f + 0.38f * juce::jlimit (0.0f, 1.0f, shownAmount));
+    const float lit = juce::jlimit (0.0f, 1.0f, juce::jmax (onLight + 0.25f * selGlow * glow, 0.55f * selGlow));
 
     CustomLookAndFeel::drawRaised (g, r, radius, dragging ? 0.9f : 0.5f);
 
     if (glow > 0.01f)
     {
-        juce::ColourGradient wash (colours::accent.withAlpha (0.13f * glow), r.getX(), r.getCentreY(),
-                                   colours::accent.withAlpha (0.0f), r.getX() + r.getWidth() * 0.7f, r.getCentreY(), false);
+        // A breath of the hue inside the card, from the light towards the name.
+        juce::ColourGradient wash (hue.withAlpha ((lightSkin ? 0.10f : 0.13f) * glow), r.getX(), r.getCentreY(),
+                                   hue.withAlpha (0.0f), r.getX() + r.getWidth() * 0.75f, r.getCentreY(), false);
         g.setGradientFill (wash);
         g.fillRoundedRectangle (r, radius);
     }
 
-    if (selected)
-    {
-        g.setColour (colours::accent);
-        g.drawRoundedRectangle (r.reduced (0.75f), radius, 1.6f);
-    }
+    drawGlossyEdge (g, r, radius, edgeHue, lit, lightSkin);
 
     // On / off light
     const auto led = ledArea();
@@ -138,21 +159,28 @@ void ModuleCard::paint (juce::Graphics& g)
     const auto dot = juce::Rectangle<float> (8.0f * grow, 8.0f * grow).withCentre (led.getCentre());
     if (on)
     {
-        g.setColour (colours::accent.withAlpha (0.25f * glow));
-        g.fillEllipse (dot.expanded (5.0f));
-        g.setColour (colours::accent);
+        const auto ledHue = lightSkin ? hue : fxcolours::glow (id);
+        g.setGradientFill (juce::ColourGradient (ledHue.withAlpha ((lightSkin ? 0.22f : 0.38f) * glow), dot.getCentreX(), dot.getCentreY(),
+                                                 ledHue.withAlpha (0.0f), dot.getCentreX() + dot.getWidth() * 1.6f, dot.getCentreY(), true));
+        g.fillEllipse (dot.expanded (dot.getWidth() * 1.2f));
+        g.setColour (ledHue);
         g.fillEllipse (dot);
+        g.setColour (juce::Colours::white.withAlpha (0.55f));   // specular glint on the light
+        g.fillEllipse (juce::Rectangle<float> (dot.getWidth() * 0.34f, dot.getHeight() * 0.3f)
+                           .withCentre (dot.getCentre().translated (-dot.getWidth() * 0.16f, -dot.getHeight() * 0.18f)));
     }
     else
     {
-        g.setColour (colours::textFaint);
+        g.setColour (fxcolours::dormant (id).withAlpha (0.9f));
         g.drawEllipse (dot.reduced (0.5f), 1.2f);
     }
 
     // Name and group
     auto textArea = r.withTrimmedLeft (36.0f).withTrimmedRight (58.0f);
-    g.setColour (on ? colours::text : colours::textDim);
-    g.setFont (cardFont (*this, 15.0f, CustomLookAndFeel::Weight::Regular));
+    const auto nameColour = on ? colours::textDim.interpolatedWith (hue, juce::jlimit (0.0f, 1.0f, 0.35f + 0.65f * lit))
+                               : colours::textDim.interpolatedWith (hue, 0.45f * selGlow);
+    g.setColour (nameColour);
+    g.setFont (cardFont (*this, 15.0f, on ? CustomLookAndFeel::Weight::Medium : CustomLookAndFeel::Weight::Regular));
     g.drawText (info (id).name, textArea.withY (r.getY() + 9.0f).withHeight (20.0f), juce::Justification::centredLeft, true);
     g.setColour (colours::textFaint);
     g.setFont (cardFont (*this, 11.0f, CustomLookAndFeel::Weight::Light));
@@ -160,6 +188,57 @@ void ModuleCard::paint (juce::Graphics& g)
 
     if (locked)
         glyphs::lock (g, juce::Rectangle<float> (10.0f, 12.0f).withCentre ({ r.getRight() - 64.0f, r.getCentreY() }), true, colours::textDim);
+}
+
+void ModuleCard::drawGlossyEdge (juce::Graphics& g, juce::Rectangle<float> r, float radius, juce::Colour hue, float lit, bool lightSkin)
+{
+    const auto edge = r.reduced (0.75f);
+    juce::Path outline;
+    outline.addRoundedRectangle (edge, radius - 0.75f);
+
+    // Bloom: a soft halo of the hue that spreads past the edge (weaker on the light skin).
+    if (lit > 0.01f)
+    {
+        const float bloom = lit * (lightSkin ? 0.8f : 1.0f);
+        const float widths[] { 13.0f, 9.0f, 5.5f, 3.0f };
+        const float alphas[] { 0.035f, 0.06f, 0.11f, 0.22f };
+        for (int i = 0; i < 4; ++i)
+        {
+            g.setColour (hue.withAlpha (alphas[i] * bloom));
+            g.strokePath (outline, juce::PathStrokeType (widths[i]));
+        }
+    }
+
+    // The 1.5 px border itself: a specular gradient around the hue, from a white-hot top-left
+    // to a deeper bottom-right, like light running along a glass rim.
+    const auto dormant = fxcolours::dormant (id);
+    const auto hot = hue.interpolatedWith (juce::Colours::white, lightSkin ? 0.2f : 0.6f);
+    const auto deep = hue.darker (lightSkin ? 0.15f : 0.45f);
+    auto mixLit = [lit, dormant] (juce::Colour c, float offAlpha) { return dormant.withAlpha (offAlpha).interpolatedWith (c, lit); };
+    juce::ColourGradient rim (mixLit (hot, 0.30f), edge.getX(), edge.getY(),
+                              mixLit (deep, 0.12f), edge.getRight(), edge.getBottom(), false);
+    rim.addColour (0.45, mixLit (hue, 0.2f));
+    g.setGradientFill (rim);
+    g.strokePath (outline, juce::PathStrokeType (1.5f));
+
+    // Hot core of the lit rim: a thinner, brighter line riding on the border.
+    if (lit > 0.01f && ! lightSkin)
+    {
+        g.setColour (hot.withAlpha (0.45f * lit));
+        g.strokePath (outline, juce::PathStrokeType (0.6f));
+    }
+
+    // Gloss: a thin white glint along the upper rim that fades towards the middle of the card.
+    {
+        juce::Graphics::ScopedSaveState save (g);
+        g.reduceClipRegion (edge.withHeight (edge.getHeight() * 0.55f).toNearestInt());
+        juce::ColourGradient glint (juce::Colours::white.withAlpha (0.07f + 0.45f * lit), edge.getX(), edge.getY(),
+                                    juce::Colours::white.withAlpha (0.0f), edge.getX(), edge.getY() + edge.getHeight() * 0.55f, false);
+        g.setGradientFill (glint);
+        juce::Path inner;
+        inner.addRoundedRectangle (edge.reduced (1.2f), radius - 2.0f);
+        g.strokePath (inner, juce::PathStrokeType (0.8f));
+    }
 }
 
 void ModuleCard::mouseDown (const juce::MouseEvent& e)
@@ -373,23 +452,6 @@ void ChainStrip::tick (double now)
         }
         c->animPos += delta * k;
         c->setTopLeftPosition (c->animPos.toInt());
-    }
-}
-
-void ChainStrip::paint (juce::Graphics& g)
-{
-    // Quiet chevrons between cards: the signal reads left to right, row by row.
-    g.setColour (colours::textFaint.withAlpha (0.7f));
-    for (int s = 0; s < numModules - 1; ++s)
-    {
-        if ((s + 1) % columns == 0) continue;
-        const auto a = slotBounds (s), b = slotBounds (s + 1);
-        const float x = (float) (a.getRight() + b.getX()) * 0.5f, y = (float) a.getCentreY();
-        juce::Path chevron;
-        chevron.startNewSubPath (x - 2.0f, y - 3.5f);
-        chevron.lineTo (x + 2.0f, y);
-        chevron.lineTo (x - 2.0f, y + 3.5f);
-        g.strokePath (chevron, juce::PathStrokeType (1.2f));
     }
 }
 

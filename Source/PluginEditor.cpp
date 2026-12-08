@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ui/FxColours.h"
 
 using namespace md;
 using namespace md::ui;
@@ -62,7 +63,7 @@ MagicDealrAudioProcessorEditor::MagicDealrAudioProcessorEditor (MagicDealrAudioP
     chamber.getInputs = [this]
     {
         auto& a = processor.getAnalysis();
-        return MatterVisualizer::Inputs { a.low.load(), a.mid.load(), a.high.load(), a.level.load() };
+        return MatterVisualizer::Inputs { a.low.load(), a.mid.load(), a.high.load(), a.level.load(), a.levelL.load(), a.levelR.load() };
     };
     surface.addAndMakeVisible (chamber);
     surface.addAndMakeVisible (modulePanel);
@@ -116,12 +117,13 @@ void MagicDealrAudioProcessorEditor::selectModule (ModuleId id)
 {
     strip.setSelected (id);
     modulePanel.setModule (id, &surface);
-    chamber.setFocus ((int) info (id).group, info (id).name);
+    chamber.setFocus ((int) info (id).group, info (id).name, fxcolours::glow (id));
 }
 
 void MagicDealrAudioProcessorEditor::refreshAll()
 {
     strip.refresh();
+    modulePanel.refresh();
     updatePhysics();
     refreshPresetName();
     refreshABButtons();
@@ -131,33 +133,68 @@ void MagicDealrAudioProcessorEditor::refreshAll()
 
 void MagicDealrAudioProcessorEditor::updatePhysics()
 {
-    // Every running module changes one law of the Matter Chamber, by how hard it works.
+    // Every running module bends the laws of the Matter Chamber, by how hard it works,
+    // and pours its colour into the matter.
     auto& a = processor.getAnalysis();
     auto& apvts = processor.getState();
     auto amountOf = [this] (ModuleId id) { return processor.isModuleOn (id) ? processor.getEffectiveAmount (id) : 0.0f; };
-    auto value = [&apvts] (const char* id) { auto* v = apvts.getRawParameterValue (id); return v != nullptr ? v->load() : 0.0f; };
+    auto value = [&apvts] (const juce::String& id) { auto* v = apvts.getRawParameterValue (id); return v != nullptr ? v->load() : 0.0f; };
+    auto choice = [&value] (const char* id) { return juce::roundToInt (value (id)); };
 
     md::ui::MatterVisualizer::Physics p;
-    p.density = amountOf (ModuleId::pitch) * juce::jlimit (-1.0f, 1.0f, value ("pit_semis") / 24.0f);
+
+    // Movement
+    p.density = amountOf (ModuleId::pitch) * juce::jlimit (-1.0f, 1.0f, value ("pit_semis") / 12.0f);
     if (processor.isModuleOn (ModuleId::breaker))
     {
-        p.flow = a.breakerFlow.load();
-        p.squash = 1.0f - a.breakerGain.load();
+        const float flow = a.breakerFlow.load();
+        const float gain = a.breakerGain.load();
+        const int volLane = choice ("brk_vol"), timeLane = choice ("brk_time");
+        const bool gate = volLane == 4 || volLane == 6 || volLane == 7;     // trance, stutter end, chop
+        p.flow = flow;
+        p.squash = gate ? 0.0f : 1.0f - gain;
         p.pan = a.breakerPan.load();
+        p.freeze = gate ? juce::jlimit (0.0f, 1.0f, (0.85f - gain) * 4.0f) : 0.0f;          // gate closed: frozen solid
+        if (timeLane == 3) p.freeze = juce::jmax (p.freeze, juce::jlimit (0.0f, 1.0f, 1.0f - flow * 1.6f));   // tape stop
+        p.laminar = timeLane == 1 && std::abs (flow - 0.5f) < 0.1f ? 1.0f : 0.0f;
+        p.reverse = flow < -0.5f ? 1.0f : 0.0f;
     }
     p.satellites = amountOf (ModuleId::rebotes);
     p.hits = a.rebotesHits.load();
+    p.bounce = value ("rbt_bounce");
+    p.fall = value ("rbt_fall");
+
+    // Color
     p.heat = amountOf (ModuleId::saturation);
-    const int satMode = juce::roundToInt (value ("sat_mode"));
-    p.heatMode = satMode == 3 ? 1 : (satMode == 4 ? 2 : 0);
-    p.currents = amountOf (ModuleId::tape) * juce::jlimit (0.0f, 1.0f, 0.3f + value ("tap_wow") + value ("tap_flutter"));
-    p.dust = amountOf (ModuleId::tape) * juce::jlimit (0.0f, 1.0f, value ("tap_noise") * 2.0f + 0.15f);
-    p.layers = amountOf (ModuleId::enhancer);
+    const int satMode = choice ("sat_mode");                    // tube, tape, diode, fold, bit
+    p.heatMode = satMode <= 1 ? 0 : (satMode <= 3 ? 1 : 2);
+    const float tape = amountOf (ModuleId::tape);
+    p.wow = tape * juce::jlimit (0.0f, 1.0f, 0.25f + value ("tap_wow"));
+    p.flutter = tape * value ("tap_flutter");
+    p.pores = tape * juce::jlimit (0.0f, 1.0f, 0.35f + 0.65f * value ("tap_noise"));
+    p.dust = tape * juce::jlimit (0.0f, 1.0f, value ("tap_noise") * 2.0f + 0.15f);
+    p.tension = amountOf (ModuleId::enhancer);
+
+    // Space
     p.sparkle = amountOf (ModuleId::sparkless) > 0.0f ? juce::jlimit (0.15f, 1.0f, (float) a.activeGrains.load() / 24.0f) * amountOf (ModuleId::sparkless) : 0.0f;
-    p.ghosts = amountOf (ModuleId::delay) > 0.0f ? juce::jlimit (0.0f, 1.0f, 0.25f + a.delayEcho.load() * 8.0f) * juce::jmin (1.0f, amountOf (ModuleId::delay) * 1.5f) : 0.0f;
-    p.fog = amountOf (ModuleId::reverb) > 0.0f ? juce::jlimit (0.0f, 1.0f, 0.2f + a.reverbLevel.load() * 8.0f) * juce::jmin (1.0f, amountOf (ModuleId::reverb) * 1.5f) : 0.0f;
+    p.ghosts = amountOf (ModuleId::delay) > 0.0f ? juce::jlimit (0.0f, 1.0f, 0.3f + a.delayEcho.load() * 8.0f) * juce::jmin (1.0f, amountOf (ModuleId::delay) * 1.5f) : 0.0f;
+    p.echoes = value ("dly_feedback");
+    p.pingPong = choice ("dly_mode") == 2;
+    p.fog = amountOf (ModuleId::reverb) > 0.0f ? juce::jlimit (0.0f, 1.0f, 0.25f + a.reverbLevel.load() * 8.0f) * juce::jmin (1.0f, amountOf (ModuleId::reverb) * 1.5f) : 0.0f;
     p.frozen = processor.isModuleOn (ModuleId::reverb) && value ("rev_freeze") > 0.5f;
+
+    // Output
     p.polarity = amountOf (ModuleId::wider);
+    p.monoBass = juce::jlimit (0.0f, 1.0f, (value ("wid_monobass") - 20.0f) / 200.0f);
+
+    // Colours: amount x mix of each running effect, and its place in the chain.
+    const auto order = processor.getOrder();
+    for (int slot = 0; slot < md::numModules; ++slot)
+    {
+        const auto id = (ModuleId) order[(size_t) slot];
+        p.slot[(size_t) id] = slot;
+        p.colourAmount[(size_t) id] = amountOf (id) * value (params::mixId (id));
+    }
     chamber.setPhysics (p);
 }
 
@@ -202,6 +239,7 @@ void MagicDealrAudioProcessorEditor::timerCallback()
     meter.push (a.inPeakL.exchange (0.0f), a.inPeakR.exchange (0.0f), a.outPeakL.exchange (0.0f), a.outPeakR.exchange (0.0f),
                 a.limiterReduction.load());
     strip.refresh();
+    modulePanel.refresh();
     updatePhysics();
 
     // One undo step per gesture: a new transaction whenever no mouse button is held.

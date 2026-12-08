@@ -359,6 +359,10 @@ void CustomLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
         g.drawEllipse (knob.expanded (1.5f), 1.2f);
     }
 
+    // Effect cards tint their mini knob with the effect's colour.
+    const auto& props = slider.getProperties();
+    const auto tint = props.contains ("tintColour") ? juce::Colour ((juce::uint32) (juce::int64) props["tintColour"]) : colours::accent;
+
     // Macro modulation ring: an accent arc from the knob value to the value the effect really gets.
     if (slider.getProperties().contains ("mod"))
     {
@@ -370,7 +374,7 @@ void CustomLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
             arc.addCentredArc (centre.x, centre.y, ringR, ringR, 0.0f,
                                startAngle + juce::jmin (pos, mod) * (endAngle - startAngle),
                                startAngle + juce::jmax (pos, mod) * (endAngle - startAngle), true);
-            g.setColour (colours::accent.withAlpha (0.85f));
+            g.setColour (tint.withAlpha (0.85f));
             g.strokePath (arc, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
     }
@@ -378,7 +382,7 @@ void CustomLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
     const float angle = startAngle + pos * (endAngle - startAngle);
     const float dotR = juce::jmax (2.2f, d * 0.055f);
     const auto dot = centre.getPointOnCircumference (d * 0.30f, angle);
-    g.setColour (slider.isMouseButtonDown() ? colours::accent : colours::knobDot);
+    g.setColour (slider.isMouseButtonDown() ? tint : colours::knobDot);
     g.fillEllipse (juce::Rectangle<float> (dotR * 2, dotR * 2).withCentre (dot));
 }
 
