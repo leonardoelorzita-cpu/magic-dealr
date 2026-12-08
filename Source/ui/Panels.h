@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../PluginProcessor.h"
+#include "../Text.h"
 #include "Widgets.h"
 
 namespace md::ui
@@ -39,8 +40,8 @@ private:
     ModuleId current = ModuleId::rebotes;
     std::vector<Control> controls;
     bool showingMore = false, shownOn = false;
-    PillButton onButton { "on", "switch this effect on or off" };
-    PillButton moreButton { "more", "fine tuning of this effect" };
+    PillButton onButton { "activo", "enciende o apaga este efecto" };
+    PillButton moreButton { "más"_u, "ajuste fino de este efecto" };
 };
 
 /** Input and output level bars (peak, with a falling hold) and the limiter's activity. */

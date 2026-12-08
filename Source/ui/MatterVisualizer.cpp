@@ -1,4 +1,5 @@
 #include "MatterVisualizer.h"
+#include "../Text.h"
 #include "CustomLookAndFeel.h"
 #include "FxColours.h"
 #include <algorithm>
@@ -15,14 +16,14 @@ namespace
         return target + (current - target) * std::exp (-dt / juce::jmax (0.001f, tc));
     }
 
-    const char* lawOf (int group)
+    juce::String lawOf (int group)
     {
         switch (group)
         {
-            case 0: return "gravity, time and mass";
-            case 1: return "temperature and texture";
-            case 2: return "evaporation and atmosphere";
-            case 3: return "polarity";
+            case 0: return "gravedad, tiempo y masa";
+            case 1: return "temperatura y textura";
+            case 2: return "evaporación y atmósfera"_u;
+            case 3: return "polaridad";
             default: return "";
         }
     }
@@ -755,11 +756,11 @@ void MatterVisualizer::paintOverlay (juce::Graphics& g)
         const auto font = lnf != nullptr ? lnf->font (11.5f, CustomLookAndFeel::Weight::Regular) : juce::Font (juce::FontOptions (11.5f));
         g.setFont (font);
         g.setColour (juce::Colours::white.withAlpha (0.42f));
-        CustomLookAndFeel::drawSpacedText (g, "MATTER CHAMBER", line, font, 1.6f, juce::Justification::centredLeft);
+        CustomLookAndFeel::drawSpacedText (g, "CÁMARA DE MATERIA"_u, line, font, 1.6f, juce::Justification::centredLeft);
         if (focusGroup >= 0)
         {
             g.setColour ((focusColour.isTransparent() ? accent.brighter (0.6f) : focusColour).withAlpha (0.9f));
-            g.drawText (focusName + "  ·  " + lawOf (focusGroup), line, juce::Justification::centredRight);
+            g.drawText (focusName + "  ·  "_u + lawOf (focusGroup), line, juce::Justification::centredRight);
         }
     }
 

@@ -17,6 +17,8 @@ namespace md::params
     inline constexpr int numMacros = 4;
     inline constexpr std::array<const char*, numMacros> macros { "macro_color", "macro_space", "macro_motion", "macro_chaos" };
     inline constexpr std::array<const char*, numMacros> macroNames { "color", "space", "motion", "chaos" };
+    /** What the user sees (the ids above stay in English: presets and the macro map use them). */
+    inline constexpr std::array<const char*, numMacros> macroDisplayNames { "color", "espacio", "movimiento", "caos" };
 
     // Per module: "<key>_on", "<key>_amount", "<key>_mix" (key from moduleTable(), e.g. "sat")
     juce::String onId (ModuleId id);

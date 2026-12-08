@@ -107,8 +107,8 @@ juce::ChangeBroadcaster& changes()
 const std::vector<std::pair<juce::String, juce::Colour>>& accentChoices()
 {
     static const std::vector<std::pair<juce::String, juce::Colour>> list {
-        { "violet", c (0xff8f7ae6) }, { "orange", c (0xffff9a3d) }, { "coral", c (0xffff6f61) }, { "pink", c (0xffef6fb4) },
-        { "blue", c (0xff4f9cf5) },   { "teal", c (0xff2ec4b6) },   { "lime", c (0xff9bd34a) },  { "gold", c (0xffe8b83a) },
+        { "violeta", c (0xff8f7ae6) }, { "naranja", c (0xffff9a3d) }, { "coral", c (0xffff6f61) }, { "rosa", c (0xffef6fb4) },
+        { "azul", c (0xff4f9cf5) },   { "turquesa", c (0xff2ec4b6) }, { "lima", c (0xff9bd34a) },  { "oro", c (0xffe8b83a) },
     };
     return list;
 }

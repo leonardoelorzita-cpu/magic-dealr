@@ -91,7 +91,7 @@ juce_add_plugin(MagicDealr
     BUNDLE_ID                   "com.wdealr.magicdealr"
     PLUGIN_MANUFACTURER_CODE    Wdlr
     PLUGIN_CODE                 Mgdl
-    DESCRIPTION                 "Creative multi-effect: color, space and movement for any sound"
+    DESCRIPTION                 "Multiefectos creativo: color, espacio y movimiento para cualquier sonido"
     FORMATS                     VST3 Standalone
     IS_SYNTH                    FALSE
     NEEDS_MIDI_INPUT            FALSE
@@ -103,6 +103,9 @@ juce_add_plugin(MagicDealr
 
 target_sources(MagicDealr PRIVATE ${MAGIC_DEALR_DSP_SOURCES} ${MAGIC_DEALR_PLUGIN_SOURCES})
 target_include_directories(MagicDealr PRIVATE Source)
+
+# The UI text is Spanish (UTF-8 sources): tell MSVC, which otherwise reads the system code page.
+target_compile_options(MagicDealr PUBLIC $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 
 target_compile_definitions(MagicDealr PUBLIC
     JUCE_WEB_BROWSER=0
@@ -132,6 +135,7 @@ if(MAGIC_DEALR_BUILD_TESTS)
     juce_add_console_app(MagicDealrTests PRODUCT_NAME "MagicDealrTests")
     target_sources(MagicDealrTests PRIVATE tests/DspTests.cpp ${MAGIC_DEALR_DSP_SOURCES} ${MAGIC_DEALR_PLUGIN_SOURCES})
     target_include_directories(MagicDealrTests PRIVATE Source)
+    target_compile_options(MagicDealrTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     target_compile_definitions(MagicDealrTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
     target_compile_definitions(MagicDealrTests PRIVATE JucePlugin_Name="Magic Dealr" JucePlugin_VersionString="0.1.0")
     target_link_libraries(MagicDealrTests
@@ -148,6 +152,7 @@ if(MAGIC_DEALR_BUILD_TOOLS)
     target_sources(MagicDealrSnapshot PRIVATE tools/Snapshot.cpp
         ${MAGIC_DEALR_DSP_SOURCES} ${MAGIC_DEALR_PLUGIN_SOURCES})
     target_include_directories(MagicDealrSnapshot PRIVATE Source)
+    target_compile_options(MagicDealrSnapshot PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     target_compile_definitions(MagicDealrSnapshot PRIVATE
         JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 MAGIC_DEALR_SNAPSHOT_TOOL=1
         JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="Magic Dealr" JucePlugin_VersionString="0.1.0")

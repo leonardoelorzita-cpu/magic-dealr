@@ -11,7 +11,7 @@ Plugin **VST3 Effect** (+ app **Standalone** para pruebas) hecho en **C++ / JUCE
 
 | Grupo | Efecto | Cómo está hecho |
 |---|---|---|
-| Movement | **Rebotes** | Graba sin parar (12 s). En cada paso de la rejilla tira los dados (amount = probabilidad) y atrapa el trozo que acaba de sonar: **bounce** (repeticiones que se aceleran y caen en volumen, tono y brillo), **stutter**, **loop**, **burst** (ráfaga de golpes mínimos con octavas y quintas) o **drop** (tape stop o reversa). Ventanas de 2 ms, ducking del original, historial para no repetir combinaciones y **candado de semilla**: con lock, los mismos rebotes en la misma posición musical en cada reproducción y exportación |
+| Movement | **Bounces** | Graba sin parar (12 s). En cada paso de la rejilla tira los dados (amount = probabilidad) y atrapa el trozo que acaba de sonar: **bounce** (repeticiones que se aceleran y caen en volumen, tono y brillo), **stutter**, **loop**, **burst** (ráfaga de golpes mínimos con octavas y quintas) o **drop** (tape stop o reversa). Ventanas de 2 ms, ducking del original, historial para no repetir combinaciones y **candado de semilla**: con lock, los mismos rebotes en la misma posición musical en cada reproducción y exportación |
 | Movement | **Breaker** | Tres carriles a tempo (1 tiempo a 4 compases): volumen (pump, corcheas, offbeat, trance gate, tresillos, stutter final, chop), paneo (negras, corcheas, círculo, barrido, ping aleatorio) y tiempo (half-time, reversa, tape stop, repeat) con swing y suavizado |
 | Movement | **Pitch** | Transposición espectral de alta calidad (**Signalsmith Stretch**, MIT) con preservación de formantes, timbre, cents, glide y modos shift / octaver / double. Su latencia se reporta a FL Studio |
 | Color | **Saturation** | **Oversampling 4x** (IIR polifásico), cinco curvas (tube, tape, diode, fold, bit), bias para armónicos pares, tono, low cut previo y auto gain por RMS |
@@ -26,6 +26,9 @@ Además: **low cut / high cut master**, latencia dinámica (solo cuentan los efe
 
 ## Cómo se usa
 
+La interfaz está en español; los nombres de los 10 efectos y de los presets de fábrica se quedan en inglés. Los identificadores internos de los parámetros no cambian, así que la automatización y los proyectos guardados siguen funcionando.
+
+
 - **Tarjetas**: cada efecto tiene su color (ver abajo) en un borde brilloso de 1.5 px: casi apagado cuando el efecto no suena, luminoso cuando está encendido (más intenso cuanto más trabaja) o abierto en el panel central. El punto enciende o apaga el efecto; la mini perilla es su cantidad. Clic en la tarjeta para abrirla en el panel central. **Mantén presionada y arrastra** para cambiar el orden de la cadena (el audio se cruza sin clics). Clic derecho: encender, **lock from dice**, reset.
 - **Macros** (`color`, `space`, `motion`, `chaos`): cada una suma a la cantidad de varios efectos a la vez (mapa en `Resources/data/macros.json`). El anillo de acento alrededor de una perilla muestra cuánto recibe realmente el efecto.
 - **dice**: una variación nueva de los efectos encendidos y sin candado, dentro de rangos musicales.
@@ -39,7 +42,7 @@ Un tono por efecto, repartidos en el círculo cromático para que ninguno se par
 
 | Efecto | Glow | Ink | Por qué |
 |---|---|---|---|
-| rebotes | `#DAFF41` lima | `#505400` | energía elástica, el tono que el ojo detecta más rápido, como un transitorio |
+| bounces | `#DAFF41` lima | `#505400` | energía elástica, el tono que el ojo detecta más rápido, como un transitorio |
 | breaker | `#FF4D4F` rojo señal | `#A11600` | corte, gate, parada brusca |
 | pitch | `#FF54BB` magenta | `#A1004D` | el color que no está en el espectro: luz "transpuesta" |
 | saturation | `#FF9835` naranja incandescente | `#8A3800` | filamento de válvula, calor, armónicos |
@@ -62,7 +65,7 @@ Un solo visualizador en 3D: una sustancia de **obsidiana líquida / vidrio dicro
 - **Saturation**: `tube`/`tape` hierve en **ampollas** que crecen y revientan; `diode`/`fold` saca **púas de ferrofluido** que se disparan con los agudos; `bit` se corta en **facetas** y bloques escalonados.
 - **Tape+Noise**: piel **porosa y erosionada** (micro-cráteres de ruido celular y grano), bamboleo lento (wow) y temblor rápido (flutter).
 - **Enhancer**: tensión superficial: ondas más quietas, unión más nítida, núcleo denso y brillante, especulares más finos.
-- **Rebotes**: **gotas satélite** con velocidad propia que **rebotan elásticamente** en las paredes, se **aplastan al impactar** y se estiran al volar; con `fall` bajo regresan a la masa, con `fall` alto se evaporan. `bounce` controla la elasticidad.
+- **Bounces**: **gotas satélite** con velocidad propia que **rebotan elásticamente** en las paredes, se **aplastan al impactar** y se estiran al volar; con `fall` bajo regresan a la masa, con `fall` alto se evaporan. `bounce` controla la elasticidad.
 - **Breaker**: *gate* (trance, chop, stutter end) y *tape stop* **congelan** la materia al instante (hielo sólido, tiempo detenido); *half-time* la estira en **láminas** que se deslizan; *reverse* **invierte el flujo**: se retuerce, salta hacia arriba y la gravedad se da vuelta.
 - **Pitch**: hacia abajo la materia se vuelve **enorme, pesada y lenta**, cae y se extiende en el **suelo**; hacia arriba se vuelve **ligera, flotante y nerviosa**.
 - **Sparkless**: desprende **cristales** que levitan hacia los lados del campo estéreo.

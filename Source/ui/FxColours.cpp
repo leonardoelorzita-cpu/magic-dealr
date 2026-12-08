@@ -14,7 +14,7 @@ namespace
     // that keeps the same hue readable on the light skin. The reasons behind each colour are in
     // the README (Colours of the effects); tools/palette_check.py verifies contrast and distance.
     const std::array<Entry, numModules> table { {
-        { "rebotes",    0xffdaff41, 0xff505400 },   // lime: elastic, bouncy energy, the hue of a tennis ball
+        { "bounces",    0xffdaff41, 0xff505400 },   // lime: elastic, bouncy energy, the hue of a tennis ball
         { "breaker",    0xffff4d4f, 0xffa11600 },   // signal red: the cut, the gate, a sudden stop
         { "pitch",      0xffff54bb, 0xffa1004d },   // magenta: the hue that is not in the spectrum, a shifted spectrum
         { "saturation", 0xffff9835, 0xff8a3800 },   // incandescent orange: a glowing valve filament, heat

@@ -11,6 +11,9 @@ namespace md
 class PresetManager
 {
 public:
+    /** Shown when no preset is selected. */
+    static constexpr const char* noPresetName = "elige un preset";
+
     struct FactoryPreset
     {
         juce::String name, category;

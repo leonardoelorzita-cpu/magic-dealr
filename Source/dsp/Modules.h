@@ -20,7 +20,7 @@ enum class Group : int { movement = 0, color, space, output };
 struct ModuleInfo
 {
     ModuleId id;
-    const char* key;          // parameter prefix, e.g. "sat" -> "sat_on", "sat_amount", "sat_mix"
+    const char* key;          // parameter prefix, e.g. "sat" -> "sat_on", "sat_amount", "sat_mix" (never changes)
     const char* name;         // shown on the card (lowercase UI)
     const char* description;  // one line under the name in the detail panel
     Group group;

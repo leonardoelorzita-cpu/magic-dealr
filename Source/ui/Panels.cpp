@@ -1,4 +1,5 @@
 #include "Panels.h"
+#include "../Text.h"
 #include "FxColours.h"
 
 namespace md::ui
@@ -41,8 +42,8 @@ void ModulePanel::setModule (ModuleId id, juce::Component* readoutParent)
     auto& state = processor.getState();
     controls.clear();
 
-    addKnob (params::amountId (id), "amount", "how much of the effect (the macros add to it: accent ring)", false, readoutParent);
-    addKnob (params::mixId (id), "mix", "dry / wet of this effect alone", false, readoutParent);
+    addKnob (params::amountId (id), "cantidad", "cuánto del efecto (las macros le suman: anillo de color)"_u, false, readoutParent);
+    addKnob (params::mixId (id), "mezcla", "seco / húmedo de este efecto solo"_u, false, readoutParent);
 
     for (const auto& spec : params::controlsFor (id))
     {
@@ -51,9 +52,9 @@ void ModulePanel::setModule (ModuleId id, juce::Component* readoutParent)
 
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (parameter))
         {
-            auto combo = std::make_unique<LabeledCombo> (spec.label);
+            auto combo = std::make_unique<LabeledCombo> (utf8 (spec.label));
             combo->combo().addItemList (choice->choices, 1);
-            combo->combo().setTooltip (spec.tooltip);
+            combo->combo().setTooltip (utf8 (spec.tooltip));
             Control c;
             c.comboAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (state, spec.id, combo->combo());
             c.component = std::move (combo);
@@ -64,7 +65,7 @@ void ModulePanel::setModule (ModuleId id, juce::Component* readoutParent)
         }
         else if (dynamic_cast<juce::AudioParameterBool*> (parameter) != nullptr)
         {
-            auto pill = std::make_unique<PillButton> (spec.label, spec.tooltip);
+            auto pill = std::make_unique<PillButton> (utf8 (spec.label), utf8 (spec.tooltip));
             pill->attach (state, spec.id);
             Control c;
             c.component = std::move (pill);
@@ -75,7 +76,7 @@ void ModulePanel::setModule (ModuleId id, juce::Component* readoutParent)
         }
         else
         {
-            addKnob (spec.id, spec.label, spec.tooltip, spec.advanced, readoutParent);
+            addKnob (spec.id, utf8 (spec.label), utf8 (spec.tooltip), spec.advanced, readoutParent);
         }
     }
 
@@ -100,7 +101,7 @@ void ModulePanel::showPage (bool more)
 {
     showingMore = more;
     moreButton.setToggleState (more, juce::dontSendNotification);
-    moreButton.setButtonText (more ? "back" : "more");
+    moreButton.setButtonText (more ? "atrás"_u : "más"_u);
     for (auto& c : controls) c.component->setVisible (c.advanced == more);
     resized();
     repaint();
@@ -183,14 +184,14 @@ void ModulePanel::paint (juce::Graphics& g)
     header.removeFromTop (6.0f);
     g.setColour (colours::textDim);
     g.setFont (panelFont (*this, 12.5f));
-    g.drawFittedText (mod.description, header.toNearestInt(), juce::Justification::topLeft, 2, 0.9f);
+    g.drawFittedText (utf8 (mod.description), header.toNearestInt(), juce::Justification::topLeft, 2, 0.9f);
 
     // Which page is showing.
     auto bottom = r.removeFromBottom (32.0f).withTrimmedRight (100.0f);
     g.setColour (colours::textFaint);
     g.setFont (panelFont (*this, 11.5f));
     const int extra = countControls (true);
-    g.drawText (showingMore ? "fine tuning" : (extra > 0 ? juce::String (extra) + " more controls in more" : juce::String()),
+    g.drawText (showingMore ? "ajuste fino" : (extra > 0 ? juce::String (extra) + (extra == 1 ? " control más en «más»"_u : " controles más en «más»"_u) : juce::String()),
                 bottom, juce::Justification::centredLeft, true);
 }
 
@@ -229,7 +230,7 @@ void LevelMeter::paint (juce::Graphics& g)
         }
         g.setColour (colours::textFaint);
         g.setFont (juce::FontOptions (9.5f));
-        g.drawText (pair == 0 ? "in" : "out", juce::Rectangle<float> (x - 2.0f * (barW + gap) - 4.0f, captions.getY(), 2.0f * (barW + gap) + 4.0f, 14.0f),
+        g.drawText (pair == 0 ? "ent" : "sal", juce::Rectangle<float> (x - 2.0f * (barW + gap) - 4.0f, captions.getY(), 2.0f * (barW + gap) + 4.0f, 14.0f),
                     juce::Justification::centred);
         x += groupGap - gap;
     }

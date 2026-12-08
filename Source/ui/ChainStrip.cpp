@@ -1,4 +1,5 @@
 #include "ChainStrip.h"
+#include "../Text.h"
 #include "Widgets.h"
 #include "FxColours.h"
 
@@ -24,7 +25,7 @@ ModuleCard::ModuleCard (MagicDealrAudioProcessor& p, ModuleId moduleId)
     amount.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     amount.setRotaryParameters (-2.35f, 2.35f, true);
     amount.setMouseDragSensitivity (180);
-    amount.setTooltip ("amount");
+    amount.setTooltip ("cantidad");
     amount.getProperties().set ("tint", true);   // the mini knob's ring takes the effect's colour
     addAndMakeVisible (amount);
     amountAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
@@ -32,7 +33,7 @@ ModuleCard::ModuleCard (MagicDealrAudioProcessor& p, ModuleId moduleId)
     if (auto* param = processor.getState().getParameter (params::amountId (id)))
         amount.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
 
-    setTooltip (juce::String (info (id).description) + "\nclick: open  ·  hold and drag: reorder  ·  light: on/off  ·  right-click: more");
+    setTooltip (utf8 (info (id).description) + "\nclic: abrir  ·  mantén y arrastra: reordenar  ·  luz: encender/apagar  ·  clic derecho: más"_u);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
     refresh();
 }
@@ -294,9 +295,9 @@ void ModuleCard::showMenu()
     menu.setLookAndFeel (&getLookAndFeel());
     const bool isOn = processor.isModuleOn (id);
     menu.addSectionHeader (info (id).name);
-    menu.addItem (1, isOn ? "switch off" : "switch on");
-    menu.addItem (2, "lock from dice", true, processor.isLocked (id));
-    menu.addItem (3, "reset");
+    menu.addItem (1, isOn ? "apagar" : "encender");
+    menu.addItem (2, "proteger de los dados", true, processor.isLocked (id));
+    menu.addItem (3, "restablecer");
 
     juce::Component::SafePointer<ModuleCard> safe (this);
     menu.showMenuAsync (CustomLookAndFeel::menuOptionsFor (*this), [safe] (int result)
