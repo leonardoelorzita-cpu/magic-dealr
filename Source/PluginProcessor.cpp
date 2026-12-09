@@ -76,6 +76,7 @@ void MagicDealrAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     chain.prepare (sampleRate, samplesPerBlock, channels);
     globalDry.setSize (channels, samplesPerBlock);
     bands.prepare (sampleRate);
+    inputBands.prepare (sampleRate);
     limiter.prepare (sampleRate);
 
     inGain.reset (sampleRate, 0.03);
@@ -135,6 +136,8 @@ void MagicDealrAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     auto storePeak = [] (std::atomic<float>& a, float v) { if (v > a.load()) a.store (v); };
     storePeak (analysis.inPeakL, buffer.getMagnitude (0, 0, numSamples));
     storePeak (analysis.inPeakR, buffer.getMagnitude (juce::jmin (1, channels - 1), 0, numSamples));
+    inputBands.process (buffer, numSamples);
+    inputBands.publishInput (analysis);
 
     // Global dry copy for the mix knob
     globalMix.setTargetValue (mixParam->load());
