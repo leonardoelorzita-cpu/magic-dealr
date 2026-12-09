@@ -1,5 +1,6 @@
 #include "CustomLookAndFeel.h"
 #include "MagicDealrData.h"
+#include "FxColours.h"
 
 namespace md::ui
 {
@@ -82,12 +83,17 @@ const std::vector<Skin>& all()
                               c (0xff4b5065), c (0xff262935) },
 
         // Blue with beige
-        { "Harbor Blue",      c (0xff3d5c80), c (0xff45668b), c (0xff4d6f95), c (0xff5a7ea6), c (0xff5a7ca2), c (0xff7495b9),
+        // Harbor Blue: decisión consciente de diseño (diciembre 2026). Se mantiene el azul medio y las superficies
+        // solo se oscurecieron un 3 %, así que este skin NO cumple WCAG 4.5:1 en texto secundario ni tenue.
+        // Contraste medido sobre las tarjetas (peor caso entre face y faceLight):
+        //   texto principal 4.65:1 (cumple), secundario 3.40:1 (no), tenue 2.65:1 (no), punto de perilla 3.33:1 (cumple 3:1).
+        // Llegar a 4.5:1 en todos los niveles exige oscurecer el azul ~35 %; se descartó. Ver docs/ARQUITECTURA.md.
+        { "Harbor Blue",      c (0xff3b597c), c (0xff436387), c (0xff4b6c91), c (0xff577aa1), c (0xff57789d), c (0xff7191b3),
                               c (0xfff5ecdc), c (0xffd8cbb2), c (0xffa9b6c6), c (0xfff0c27a), c (0xff8d7556),
-                              c (0xff21354c), c (0xff6788ae), c (0xff324d6b), c (0xff4d6e93),
-                              c (0xff6c8eb4), c (0xff43638a), c (0xfff5ecdc),
+                              c (0xff20334a), c (0xff6484a9), c (0xff304b68), c (0xff4b6b8f),
+                              c (0xff698aaf), c (0xff416086), c (0xfffbf6ee),
                               c (0xfff2e8d4), c (0xff3b5778), c (0xff2b445f),
-                              c (0xff7393b6), c (0xff45668b) },
+                              c (0xff708fb1), c (0xff436387) },
     };
     return list;
 }
@@ -107,8 +113,8 @@ juce::ChangeBroadcaster& changes()
 const std::vector<std::pair<juce::String, juce::Colour>>& accentChoices()
 {
     static const std::vector<std::pair<juce::String, juce::Colour>> list {
-        { "violet", c (0xff8f7ae6) }, { "orange", c (0xffff9a3d) }, { "coral", c (0xffff6f61) }, { "pink", c (0xffef6fb4) },
-        { "blue", c (0xff4f9cf5) },   { "teal", c (0xff2ec4b6) },   { "lime", c (0xff9bd34a) },  { "gold", c (0xffe8b83a) },
+        { "violeta", c (0xff8f7ae6) }, { "naranja", c (0xffff9a3d) }, { "coral", c (0xffff6f61) }, { "rosa", c (0xffef6fb4) },
+        { "azul", c (0xff4f9cf5) },   { "turquesa", c (0xff2ec4b6) }, { "lima", c (0xff9bd34a) },  { "oro", c (0xffe8b83a) },
     };
     return list;
 }
@@ -359,27 +365,43 @@ void CustomLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
         g.drawEllipse (knob.expanded (1.5f), 1.2f);
     }
 
-    // Macro modulation ring: an accent arc from the knob value to the value the effect really gets.
+    // Effect cards tint their mini knob with the effect's colour.
+    const auto& props = slider.getProperties();
+    const auto tint = props.contains ("tintColour") ? juce::Colour ((juce::uint32) (juce::int64) props["tintColour"]) : colours::accent;
+
+    // Value bar: a 270-degree track around the knob and an arc from the minimum to the value.
+    // It is drawn straight from the slider position in every repaint, with no animation or
+    // highlight that switches on and off, so it grows and shrinks continuously with the hand.
+    const auto arcAt = [&] (float radius, float from, float to)
+    {
+        juce::Path p;
+        p.addCentredArc (centre.x, centre.y, radius, radius, 0.0f,
+                         startAngle + from * (endAngle - startAngle), startAngle + to * (endAngle - startAngle), true);
+        return p;
+    };
+    const float barR = d * 0.5f + 4.0f;
+    const float barW = juce::jmax (2.0f, d * 0.07f);
+    const juce::PathStrokeType barStroke (barW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    g.setColour (colours::shadow.withAlpha (0.35f));
+    g.strokePath (arcAt (barR, 0.0f, 1.0f), barStroke);
+    if (pos > 0.0005f)
+    {
+        g.setColour (fxcolours::readable (tint));
+        g.strokePath (arcAt (barR, 0.0f, pos), barStroke);
+    }
+
+    // Macro modulation: a thinner arc just outside, from the knob value to the value the effect
+    // really gets (computed with the knob, so it moves in the same frame).
     if (slider.getProperties().contains ("mod"))
     {
         const float mod = juce::jlimit (0.0f, 1.0f, (float) slider.getProperties()["mod"]);
-        if (std::abs (mod - pos) > 0.004f)
+        if (std::abs (mod - pos) > 1.0e-4f)
         {
-            juce::Path arc;
-            const float ringR = d * 0.5f + 4.0f;
-            arc.addCentredArc (centre.x, centre.y, ringR, ringR, 0.0f,
-                               startAngle + juce::jmin (pos, mod) * (endAngle - startAngle),
-                               startAngle + juce::jmax (pos, mod) * (endAngle - startAngle), true);
-            g.setColour (colours::accent.withAlpha (0.85f));
-            g.strokePath (arc, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (tint.withAlpha (0.6f));
+            g.strokePath (arcAt (barR + barW * 0.5f + 2.5f, juce::jmin (pos, mod), juce::jmax (pos, mod)),
+                          juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
     }
-
-    const float angle = startAngle + pos * (endAngle - startAngle);
-    const float dotR = juce::jmax (2.2f, d * 0.055f);
-    const auto dot = centre.getPointOnCircumference (d * 0.30f, angle);
-    g.setColour (slider.isMouseButtonDown() ? colours::accent : colours::knobDot);
-    g.fillEllipse (juce::Rectangle<float> (dotR * 2, dotR * 2).withCentre (dot));
 }
 
 //==============================================================================
@@ -440,24 +462,29 @@ juce::Font CustomLookAndFeel::getComboBoxFont (juce::ComboBox& box)
 
 void CustomLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
 {
-    label.setBounds (8, 1, box.getWidth() - 28, box.getHeight() - 4);
-    label.setFont (getComboBoxFont (box));
+    // One line only (long names, like the reverb spaces, shrink a little and then end in "...").
+    const auto f = getComboBoxFont (box);
+    const int lineH = juce::roundToInt (f.getHeight()) + 3;
+    label.setBounds (8, (box.getHeight() - lineH) / 2 - 1, box.getWidth() - 28, lineH);
+    label.setFont (f);
+    label.setMinimumHorizontalScale (0.72f);
     label.setJustificationType (juce::Justification::centred);
     label.setColour (juce::Label::textColourId, colours::text);
 }
 
 juce::PopupMenu::Options CustomLookAndFeel::menuOptionsFor (juce::Component& target)
 {
-    auto options = juce::PopupMenu::Options().withTargetComponent (&target);
-    if (auto* top = target.getTopLevelComponent())
-        options = options.withParentComponent (top);
-    return options;
+    // No parent component: the menu opens as its own top-level window. Inside the editor it would be
+    // clipped by the plug-in window and, on Windows, hidden behind the chamber's OpenGL surface (a native
+    // child window that sits above every lightweight component).
+    return juce::PopupMenu::Options().withTargetComponent (&target);
 }
 
 juce::PopupMenu::Options CustomLookAndFeel::getOptionsForComboBoxPopupMenu (juce::ComboBox& box, juce::Label& label)
 {
+    // Top-level window too (see menuOptionsFor).
     return LookAndFeel_V4::getOptionsForComboBoxPopupMenu (box, label)
-               .withParentComponent (box.getTopLevelComponent())
+               .withParentComponent (nullptr)
                .withStandardItemHeight (30);
 }
 

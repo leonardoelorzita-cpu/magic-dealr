@@ -61,6 +61,14 @@ public:
     void setModuleOn (md::ModuleId id, bool on);
     /** The amount the module is really getting (card knob + macros), for the UI rings. */
     float getEffectiveAmount (md::ModuleId id) const { return effectiveAmount[(size_t) id].load(); }
+    /** The same amount, computed on the spot from a knob value and the current macros, so the UI
+        ring moves in the same frame as the knob instead of following the audio thread. */
+    float computeEffectiveAmount (md::ModuleId id, float knobAmount) const
+    {
+        std::array<float, md::params::numMacros> macroValues {};
+        for (size_t m = 0; m < macroValues.size(); ++m) macroValues[m] = macroParams[m]->load();
+        return macroMap.apply (id, knobAmount, macroValues);
+    }
 
     /** Dice: a new variation of the unlocked modules that are on, inside musical ranges. */
     void randomize();
@@ -90,7 +98,7 @@ private:
     md::MacroMap macroMap;
     md::PresetManager presets;
     md::AnalysisData analysis;
-    md::BandFollower bands;
+    md::BandFollower bands, inputBands;
     md::SafetyLimiter limiter;
 
     juce::SmoothedValue<float> inGain, outGain, globalMix;
@@ -110,6 +118,11 @@ private:
     std::array<std::atomic<float>, md::numModules> effectiveAmount {};
 
     std::array<juce::ValueTree, 2> abStates;
+
+    // The global dry, delayed like the chain so the mix knob never comb-filters.
+    std::array<md::dsp::DelayLine, 2> globalDryDelay;
+    int dryLatency = 0, dryLatencyOld = 0;
+    juce::SmoothedValue<float> dryLatencyFade;
     int abSlot = 0;
     juce::Random random;
 

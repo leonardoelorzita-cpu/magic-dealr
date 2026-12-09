@@ -24,7 +24,9 @@ public:
         repaint();
     }
     /** Shows a value bubble above the knob while it is turned (added to `parent`). */
-    void enableValueReadout (juce::Component* parent) { slider.setPopupDisplayEnabled (true, false, parent, 900); }
+    /** Value bubble while dragging. It is a desktop window of its own, so nothing (the OpenGL chamber,
+        the plug-in window's edge) can cover or clip it; the argument is kept for the callers. */
+    void enableValueReadout (juce::Component*) { slider.setPopupDisplayEnabled (true, false, nullptr, 900); }
     void lookAndFeelChanged() override { slider.setColour (juce::TooltipWindow::textColourId, colours::accent); }
 
 private:

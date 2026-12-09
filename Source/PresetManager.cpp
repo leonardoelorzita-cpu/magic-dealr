@@ -41,7 +41,7 @@ void PresetManager::refresh()
 
 juce::String PresetManager::getCurrentName() const
 {
-    return current >= 0 && current < (int) entries.size() ? entries[(size_t) current].name : juce::String ("select preset");
+    return current >= 0 && current < (int) entries.size() ? entries[(size_t) current].name : juce::String (noPresetName);
 }
 
 int PresetManager::indexOfUserFile (const juce::File& f) const

@@ -74,6 +74,10 @@ PillButton::PillButton (const juce::String& buttonText, const juce::String& tool
 void PillButton::attach (juce::AudioProcessorValueTreeState& state, const juce::String& paramId)
 {
     setClickingTogglesState (true);
+    // Drop the old attachment first: the new one pushes its parameter's value into the button while
+    // it is built, and an old attachment still listening would write that value into ITS parameter
+    // (re-attaching the panel's "activo" button switched the previous effect on or off).
+    attachment.reset();
     attachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (state, paramId, *this);
 }
 

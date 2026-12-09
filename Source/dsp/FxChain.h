@@ -38,6 +38,8 @@ public:
 
     /** Latency of the modules that are running now (what the host must compensate). */
     int getLatencySamples() const;
+    /** Latency with every module running: the most the chain can ever add. */
+    int getMaxLatencySamples() const { int t = 0; for (auto l : latency) t += l; return t; }
     double getTailSeconds() const;
     bool isModuleRunning (ModuleId id) const { return running[(size_t) id]; }
 

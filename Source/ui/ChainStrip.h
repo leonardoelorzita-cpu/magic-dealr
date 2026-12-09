@@ -6,16 +6,21 @@
 namespace md::ui
 {
 
-/** One effect card: on/off light, name and group, a mini amount knob (with the macro ring),
-    a lock glyph when the dice can't touch it. Click selects, hold and drag reorders. */
+/** One effect card, framed by a glossy 1.5 px rim in the effect's own colour: on/off light, name and group, a mini amount knob (with the macro ring),
+    a lock glyph when the dice can't touch it, its place in the chain (01..10) and a grip on hover.
+    Two separate signals: ON = the rim glows in the effect's colour and the light is lit;
+    SELECTED (open in the panel) = the card is pressed in, framed by a neutral focus ring, with a tab
+    underneath pointing to the panel. Click selects, hold and drag reorders. */
 class ModuleCard : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     ModuleCard (MagicDealrAudioProcessor& processor, ModuleId id);
 
     ModuleId getId() const noexcept { return id; }
-    void setSelected (bool s) { if (s != selected) { selected = s; repaint(); } }
+    void setSelected (bool s) { if (s != selected) { selected = s; if (! isShowing()) selGlow = s ? 1.0f : 0.0f; repaint(); } }
+    bool isSelected() const noexcept { return selected; }
     void refresh();                 // on state / lock / effective amount (30 Hz from the editor)
+    void updateModRing();           // the macro ring, from the knob and the macros, without lag
     void pop() { popAmount = 1.0f; }
     void startFlip (float delaySeconds) { flipDelay = delaySeconds; flipPhase = 0.0f; flipping = true; }
     bool animate (float dt);        // returns true while something moves
@@ -25,6 +30,11 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { hovered = false; repaint(); }
+
+    /** Position in the chain (0 = first): shown as 01..10 on the card. */
+    void setSlot (int s) { if (s != slot) { slot = s; repaint(); } }
 
     std::function<void (ModuleId)> onSelect;
     std::function<void (ModuleCard&)> onDragStart;
@@ -37,6 +47,7 @@ public:
 
 private:
     juce::Rectangle<float> ledArea() const;
+    void drawGlossyEdge (juce::Graphics&, juce::Rectangle<float> r, float radius, juce::Colour hue, float lit, bool lightSkin);
     void showMenu();
 
     MagicDealrAudioProcessor& processor;
@@ -44,8 +55,9 @@ private:
     juce::Slider amount;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> amountAttachment;
 
-    bool selected = false, on = false, locked = false, pressedOnLed = false, dragStarted = false;
-    float popAmount = 0.0f, glow = 0.0f;
+    bool selected = false, on = false, locked = false, pressedOnLed = false, dragStarted = false, hovered = false;
+    int slot = -1;
+    float popAmount = 0.0f, glow = 0.0f, selGlow = 0.0f, shownAmount = 0.0f;
     float flipPhase = 1.0f, flipDelay = 0.0f;
     bool flipping = false;
     juce::Point<int> grabOffset;
@@ -67,11 +79,10 @@ public:
     ModuleCard& card (ModuleId id) { return *cards[(size_t) id]; }
 
     void resized() override;
-    void paint (juce::Graphics&) override;
 
     std::function<void (ModuleId)> onSelect;
 
-    static constexpr int columns = 5, cardHeight = 56, rowGap = 10, columnGap = 12;
+    static constexpr int columns = 5, cardHeight = 56, rowGap = 10, columnGap = 16;
 
 private:
     juce::Rectangle<int> slotBounds (int slot) const;

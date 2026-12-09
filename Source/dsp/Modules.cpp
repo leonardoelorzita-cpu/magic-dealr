@@ -6,16 +6,16 @@ namespace md
 const std::array<ModuleInfo, numModules>& moduleTable()
 {
     static const std::array<ModuleInfo, numModules> table { {
-        { ModuleId::rebotes,    "rbt", "rebotes",    "catches pieces of the sound and bounces them in time",          Group::movement, 5 },
-        { ModuleId::breaker,    "brk", "breaker",    "rhythmic time, volume and pan lanes synced to the beat",        Group::movement, 5 },
-        { ModuleId::pitch,      "pit", "pitch",      "real-time transposition, octaver and glide",                    Group::movement, 4 },
-        { ModuleId::saturation, "sat", "saturation", "harmonics and warmth, from a touch to full distortion",         Group::color,    2 },
-        { ModuleId::tape,       "tap", "tape+noise", "wow, flutter, tape softness and hiss that follows the signal",  Group::color,    2 },
-        { ModuleId::enhancer,   "enh", "enhancer",   "body, clarity, presence and air",                               Group::color,    2 },
-        { ModuleId::sparkless,  "spk", "sparkless",  "granular engine: new textures, clouds and atmospheres",         Group::space,    3 },
-        { ModuleId::delay,      "dly", "delay",      "tempo-synced echoes with character modes",                      Group::space,    3 },
-        { ModuleId::reverb,     "rev", "reverb",     "8-line FDN reverb: room, plate, hall and cloud",                Group::space,    3 },
-        { ModuleId::wider,      "wid", "wider",      "mono-safe width with the low end anchored to the centre",       Group::output,   2 },
+        { ModuleId::rebotes,    "rbt", "bounces",    "atrapa trozos del sonido y los hace rebotar a tempo",          Group::movement, 5 },
+        { ModuleId::breaker,    "brk", "breaker",    "carriles rítmicos de tiempo, volumen y paneo a tempo",        Group::movement, 5 },
+        { ModuleId::pitch,      "pit", "pitch",      "transposición en tiempo real, octavador y deslizamiento",                    Group::movement, 4 },
+        { ModuleId::saturation, "sat", "saturation", "válvula, cinta, diodo y pliegue sin aliasing (8x); bits: lo-fi",         Group::color,    2 },
+        { ModuleId::tape,       "tap", "tape+noise", "histéresis magnética, wow, flutter y texturas de cinta y vinilo",  Group::color,    2 },
+        { ModuleId::enhancer,   "enh", "enhancer",   "cuerpo, claridad, presencia y aire",                               Group::color,    2 },
+        { ModuleId::sparkless,  "spk", "sparkless",  "motor granular: texturas nuevas, nubes y atmósferas",         Group::space,    3 },
+        { ModuleId::delay,      "dly", "delay",      "ecos a tempo: limpio, cinta, ping-pong, lo-fi, analógico BBD y difuso",                      Group::space,    3 },
+        { ModuleId::reverb,     "rev", "reverb",     "convolución con 100 espacios modelados, o red de 16 líneas",                Group::space,    3 },
+        { ModuleId::wider,      "wid", "wider",      "anchura segura en mono con los graves anclados al centro",       Group::output,   2 },
     } };
     return table;
 }
@@ -29,10 +29,10 @@ const char* groupName (Group g)
 {
     switch (g)
     {
-        case Group::movement: return "movement";
+        case Group::movement: return "movimiento";
         case Group::color:    return "color";
-        case Group::space:    return "space";
-        case Group::output:   return "output";
+        case Group::space:    return "espacio";
+        case Group::output:   return "salida";
     }
     return "";
 }

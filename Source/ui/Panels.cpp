@@ -1,4 +1,7 @@
 #include "Panels.h"
+#include "../Text.h"
+#include "FxColours.h"
+#include "../dsp/Library.h"
 
 namespace md::ui
 {
@@ -13,6 +16,34 @@ namespace
 }
 
 //==============================================================================
+void ModulePanel::addSpaceMenu (juce::ComboBox& box, const juce::StringArray& names)
+{
+    // The 100 spaces of the library, grouped (the catalogue is already in this order, so the item
+    // positions still match the parameter's choices).
+    struct Group { const char* prefix; const char* title; };
+    static const Group groups[] {
+        { "room_", "cuartos y estudios" }, { "chamber_", "cámaras" }, { "hall_", "salas" },
+        { "church_", "iglesias y grandes espacios" }, { "space_", "iglesias y grandes espacios" },
+        { "plate_", "placas" }, { "spring_", "resortes" }, { "cloud_", "nubes" }, { "fx_", "efectos" } };
+    auto* root = box.getRootMenu();
+    juce::String currentTitle;
+    juce::PopupMenu sub;
+    auto flush = [&]
+    {
+        if (currentTitle.isNotEmpty()) root->addSubMenu (currentTitle, sub);
+        sub = juce::PopupMenu();
+    };
+    for (int i = 0; i < names.size(); ++i)
+    {
+        const juce::String file (md::library::spaces[(size_t) (i / md::library::numMicPositions)].file);
+        juce::String title = "otros";
+        for (auto& g : groups) if (file.startsWith (g.prefix)) title = utf8 (g.title);
+        if (title != currentTitle) { flush(); currentTitle = title; }
+        sub.addItem (i + 1, names[i]);
+    }
+    flush();
+}
+
 ModulePanel::ModulePanel (MagicDealrAudioProcessor& p) : processor (p)
 {
     addAndMakeVisible (onButton);
@@ -40,8 +71,8 @@ void ModulePanel::setModule (ModuleId id, juce::Component* readoutParent)
     auto& state = processor.getState();
     controls.clear();
 
-    addKnob (params::amountId (id), "amount", "how much of the effect (the macros add to it: accent ring)", false, readoutParent);
-    addKnob (params::mixId (id), "mix", "dry / wet of this effect alone", false, readoutParent);
+    addKnob (params::amountId (id), "cantidad", "cuánto del efecto (las macros le suman: anillo de color)"_u, false, readoutParent);
+    addKnob (params::mixId (id), "mezcla", "seco / húmedo de este efecto solo"_u, false, readoutParent);
 
     for (const auto& spec : params::controlsFor (id))
     {
@@ -50,9 +81,12 @@ void ModulePanel::setModule (ModuleId id, juce::Component* readoutParent)
 
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (parameter))
         {
-            auto combo = std::make_unique<LabeledCombo> (spec.label);
-            combo->combo().addItemList (choice->choices, 1);
-            combo->combo().setTooltip (spec.tooltip);
+            auto combo = std::make_unique<LabeledCombo> (utf8 (spec.label));
+            if (juce::String (spec.id) == "rev_space")
+                addSpaceMenu (combo->combo(), choice->choices);
+            else
+                combo->combo().addItemList (choice->choices, 1);
+            combo->combo().setTooltip (utf8 (spec.tooltip));
             Control c;
             c.comboAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (state, spec.id, combo->combo());
             c.component = std::move (combo);
@@ -63,7 +97,7 @@ void ModulePanel::setModule (ModuleId id, juce::Component* readoutParent)
         }
         else if (dynamic_cast<juce::AudioParameterBool*> (parameter) != nullptr)
         {
-            auto pill = std::make_unique<PillButton> (spec.label, spec.tooltip);
+            auto pill = std::make_unique<PillButton> (utf8 (spec.label), utf8 (spec.tooltip));
             pill->attach (state, spec.id);
             Control c;
             c.component = std::move (pill);
@@ -74,13 +108,18 @@ void ModulePanel::setModule (ModuleId id, juce::Component* readoutParent)
         }
         else
         {
-            addKnob (spec.id, spec.label, spec.tooltip, spec.advanced, readoutParent);
+            addKnob (spec.id, utf8 (spec.label), utf8 (spec.tooltip), spec.advanced, readoutParent);
         }
     }
 
     onButton.attach (state, params::onId (id));
     moreButton.setVisible (countControls (true) > 0);
     showPage (false);
+}
+
+void ModulePanel::refresh()
+{
+    if (processor.isModuleOn (current) != shownOn) repaint();
 }
 
 int ModulePanel::countControls (bool advanced) const
@@ -94,7 +133,7 @@ void ModulePanel::showPage (bool more)
 {
     showingMore = more;
     moreButton.setToggleState (more, juce::dontSendNotification);
-    moreButton.setButtonText (more ? "back" : "more");
+    moreButton.setButtonText (more ? "atrás"_u : "más"_u);
     for (auto& c : controls) c.component->setVisible (c.advanced == more);
     resized();
     repaint();
@@ -142,32 +181,57 @@ void ModulePanel::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat().reduced (20.0f, 14.0f);
     auto header = r.removeFromTop (84.0f).withTrimmedRight (86.0f);
 
-    g.setColour (colours::text);
-    g.setFont (panelFont (*this, 26.0f));
-    g.drawText (mod.name, header.removeFromTop (34.0f), juce::Justification::centredLeft, true);
+    const auto hue = fxcolours::forSkin (current);
+    const bool isOn = processor.isModuleOn (current);
+    shownOn = isOn;
 
-    // Group tag
+    // Name: lit in the effect's colour while it runs, with a soft glow behind the letters.
+    auto titleArea = header.removeFromTop (34.0f);
+    const auto titleFont = panelFont (*this, 26.0f, isOn ? CustomLookAndFeel::Weight::Regular : CustomLookAndFeel::Weight::Light);
+    if (isOn && ! fxcolours::isLightSkin())
+    {
+        juce::GlyphArrangement glyphs;
+        glyphs.addLineOfText (titleFont, mod.name, titleArea.getX(), titleArea.getCentreY() + titleFont.getAscent() * 0.38f);
+        juce::Path letters;
+        glyphs.createPath (letters);
+        juce::DropShadow (fxcolours::glow (current).withAlpha (0.55f), 14, {}).drawForPath (g, letters);
+    }
+    g.setColour (isOn ? hue : colours::text);
+    g.setFont (titleFont);
+    g.drawText (mod.name, titleArea, juce::Justification::centredLeft, true);
+
+    // Group tag, in the effect's colour
     {
         const auto tag = juce::String (groupName (mod.group)).toUpperCase();
         const auto f = panelFont (*this, 10.5f, CustomLookAndFeel::Weight::Medium);
         auto pill = header.removeFromTop (20.0f).withWidth (juce::GlyphArrangement::getStringWidth (f, tag) + 1.6f * (float) tag.length() + 20.0f);
-        g.setColour (colours::accent.withAlpha (0.14f));
+        g.setColour (hue.withAlpha (isOn ? 0.18f : 0.10f));
         g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
-        g.setColour (colours::accent);
+        g.setColour (hue.withAlpha (isOn ? 0.9f : 0.45f));
+        g.drawRoundedRectangle (pill.reduced (0.5f), pill.getHeight() * 0.5f, 1.0f);
+        g.setColour (isOn ? hue : hue.interpolatedWith (colours::textDim, 0.4f));
         CustomLookAndFeel::drawSpacedText (g, tag, pill.reduced (10.0f, 0.0f), f, 1.6f, juce::Justification::centredLeft);
     }
 
     header.removeFromTop (6.0f);
     g.setColour (colours::textDim);
     g.setFont (panelFont (*this, 12.5f));
-    g.drawFittedText (mod.description, header.toNearestInt(), juce::Justification::topLeft, 2, 0.9f);
+    g.drawFittedText (utf8 (mod.description), header.toNearestInt(), juce::Justification::topLeft, 2, 0.9f);
+
+    if (current == ModuleId::reverb && ! md::library::available())
+    {
+        g.setColour (colours::textFaint);
+        g.setFont (panelFont (*this, 11.0f));
+        g.drawText (utf8 ("biblioteca de espacios no encontrada: la convolución usa el motor algorítmico"),
+                    r.removeFromBottom (16.0f).translated (0.0f, -30.0f), juce::Justification::centredLeft, true);
+    }
 
     // Which page is showing.
     auto bottom = r.removeFromBottom (32.0f).withTrimmedRight (100.0f);
     g.setColour (colours::textFaint);
     g.setFont (panelFont (*this, 11.5f));
     const int extra = countControls (true);
-    g.drawText (showingMore ? "fine tuning" : (extra > 0 ? juce::String (extra) + " more controls in more" : juce::String()),
+    g.drawText (showingMore ? "ajuste fino" : (extra > 0 ? juce::String (extra) + (extra == 1 ? " control más en «más»"_u : " controles más en «más»"_u) : juce::String()),
                 bottom, juce::Justification::centredLeft, true);
 }
 
@@ -206,7 +270,7 @@ void LevelMeter::paint (juce::Graphics& g)
         }
         g.setColour (colours::textFaint);
         g.setFont (juce::FontOptions (9.5f));
-        g.drawText (pair == 0 ? "in" : "out", juce::Rectangle<float> (x - 2.0f * (barW + gap) - 4.0f, captions.getY(), 2.0f * (barW + gap) + 4.0f, 14.0f),
+        g.drawText (pair == 0 ? "ent" : "sal", juce::Rectangle<float> (x - 2.0f * (barW + gap) - 4.0f, captions.getY(), 2.0f * (barW + gap) + 4.0f, 14.0f),
                     juce::Justification::centred);
         x += groupGap - gap;
     }

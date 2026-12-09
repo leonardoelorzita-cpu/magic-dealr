@@ -75,7 +75,12 @@ void MagicDealrAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
     const int channels = juce::jmax (getTotalNumInputChannels(), getTotalNumOutputChannels());
     chain.prepare (sampleRate, samplesPerBlock, channels);
     globalDry.setSize (channels, samplesPerBlock);
+    for (auto& d : globalDryDelay) { d.setMaxDelay (samplesPerBlock + chain.getMaxLatencySamples() + 8); d.reset(); }
+    dryLatency = dryLatencyOld = chain.getLatencySamples();
+    dryLatencyFade.reset (sampleRate, 0.020);
+    dryLatencyFade.setCurrentAndTargetValue (1.0f);
     bands.prepare (sampleRate);
+    inputBands.prepare (sampleRate);
     limiter.prepare (sampleRate);
 
     inGain.reset (sampleRate, 0.03);
@@ -135,12 +140,18 @@ void MagicDealrAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     auto storePeak = [] (std::atomic<float>& a, float v) { if (v > a.load()) a.store (v); };
     storePeak (analysis.inPeakL, buffer.getMagnitude (0, 0, numSamples));
     storePeak (analysis.inPeakR, buffer.getMagnitude (juce::jmin (1, channels - 1), 0, numSamples));
+    inputBands.process (buffer, numSamples);
+    inputBands.publishInput (analysis);
 
     // Global dry copy for the mix knob
     globalMix.setTargetValue (mixParam->load());
     const bool needDry = globalMix.isSmoothing() || globalMix.getCurrentValue() < 0.999f;
-    if (needDry)
-        for (int ch = 0; ch < channels; ++ch) globalDry.copyFrom (ch, 0, buffer, ch, 0, numSamples);
+    // Always fed (cheap), so the delay line holds the past when the mix leaves 100 %.
+    for (int ch = 0; ch < juce::jmin (channels, 2); ++ch)
+    {
+        const float* x = buffer.getReadPointer (ch);
+        for (int i = 0; i < numSamples; ++i) globalDryDelay[(size_t) ch].push (x[i]);
+    }
 
     // The chain, with macros applied to each module's amount
     std::array<float, params::numMacros> macroValues {};
@@ -158,7 +169,8 @@ void MagicDealrAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     chain.process (buffer, numSamples, ctx, controls);
 
     // Latency follows the modules that are running (Pitch and the oversampled Saturation add some).
-    if (const int latency = chain.getLatencySamples(); latency != reportedLatency)
+    const int latency = chain.getLatencySamples();
+    if (latency != reportedLatency)
     {
         reportedLatency = latency;
         setLatencySamples (latency);
@@ -190,6 +202,29 @@ void MagicDealrAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
                 d[i] = v;
             }
         }
+
+    // The dry is read as late as the chain now is; a latency change crossfades between the two times.
+    if (latency != dryLatency)
+    {
+        dryLatencyOld = dryLatency;
+        dryLatency = latency;
+        dryLatencyFade.setCurrentAndTargetValue (0.0f);
+        dryLatencyFade.setTargetValue (1.0f);
+    }
+    if (needDry)
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float fade = dryLatencyFade.getNextValue();
+            for (int ch = 0; ch < juce::jmin (channels, 2); ++ch)
+            {
+                const auto& line = globalDryDelay[(size_t) ch];
+                const int back = numSamples - i;   // sample i was pushed this many samples ago
+                const float now = line.readInt (back + dryLatency);
+                globalDry.setSample (ch, i, fade >= 1.0f ? now : line.readInt (back + dryLatencyOld) + (now - line.readInt (back + dryLatencyOld)) * fade);
+            }
+        }
+    else
+        dryLatencyFade.setCurrentAndTargetValue (1.0f);
 
     if (needDry)
         for (int i = 0; i < numSamples; ++i)

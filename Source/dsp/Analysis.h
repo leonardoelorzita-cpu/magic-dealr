@@ -11,6 +11,8 @@ namespace md
 struct AnalysisData
 {
     std::atomic<float> low { 0.0f }, mid { 0.0f }, high { 0.0f }, level { 0.0f };
+    std::atomic<float> inLow { 0.0f }, inMid { 0.0f }, inHigh { 0.0f }, inLevel { 0.0f };   // the input, before the chain
+    std::atomic<float> levelL { 0.0f }, levelR { 0.0f };   // envelope of each channel (wider bodies)
     std::atomic<float> inPeakL { 0.0f }, inPeakR { 0.0f }, outPeakL { 0.0f }, outPeakR { 0.0f };
     std::atomic<float> limiterReduction { 0.0f };   // linear gain the limiter applied (1 = none)
     std::atomic<double> bpm { 120.0 }, ppq { 0.0 };
@@ -40,7 +42,7 @@ public:
         reset();
     }
 
-    void reset() { lp1 = lp2 = hpState = 0.0f; envLow = envMid = envHigh = envLevel = 0.0f; }
+    void reset() { lp1 = lp2 = hpState = 0.0f; envLow = envMid = envHigh = envLevel = envL = envR = 0.0f; }
 
     void process (const juce::AudioBuffer<float>& buffer, int numSamples)
     {
@@ -51,6 +53,11 @@ public:
             float x = 0.0f;
             for (int ch = 0; ch < channels; ++ch) x += buffer.getSample (ch, i);
             x *= scale;
+            if (channels > 0)
+            {
+                follow (envL, std::abs (buffer.getSample (0, i)));
+                follow (envR, std::abs (buffer.getSample (juce::jmin (1, channels - 1), i)));
+            }
 
             lp1 = x + (lp1 - x) * lowCoef;              // two one-poles: lows
             lp2 = lp1 + (lp2 - lp1) * lowCoef;
@@ -71,6 +78,17 @@ public:
         d.mid.store (juce::jlimit (0.0f, 1.0f, envMid * 2.2f));
         d.high.store (juce::jlimit (0.0f, 1.0f, envHigh * 4.0f));
         d.level.store (juce::jlimit (0.0f, 1.0f, envLevel * 1.4f));
+        d.levelL.store (juce::jlimit (0.0f, 1.0f, envL * 1.4f));
+        d.levelR.store (juce::jlimit (0.0f, 1.0f, envR * 1.4f));
+    }
+
+    /** The same bands, published as the input's (the chamber's material follows the sound that comes in). */
+    void publishInput (AnalysisData& d) const
+    {
+        d.inLow.store (juce::jlimit (0.0f, 1.0f, envLow * 1.6f));
+        d.inMid.store (juce::jlimit (0.0f, 1.0f, envMid * 2.2f));
+        d.inHigh.store (juce::jlimit (0.0f, 1.0f, envHigh * 4.0f));
+        d.inLevel.store (juce::jlimit (0.0f, 1.0f, envLevel * 1.4f));
     }
 
     float getLow() const noexcept  { return envLow; }
@@ -86,7 +104,7 @@ private:
 
     float lowCoef = 0.0f, highCoef = 0.0f, attack = 0.0f, release = 0.0f;
     float lp1 = 0.0f, lp2 = 0.0f, hpState = 0.0f;
-    float envLow = 0.0f, envMid = 0.0f, envHigh = 0.0f, envLevel = 0.0f;
+    float envLow = 0.0f, envMid = 0.0f, envHigh = 0.0f, envLevel = 0.0f, envL = 0.0f, envR = 0.0f;
 };
 
 /** Safety limiter at the very end: instant attack, 120 ms release, ceiling -0.3 dBFS.
