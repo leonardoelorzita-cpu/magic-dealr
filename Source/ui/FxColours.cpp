@@ -59,6 +59,18 @@ juce::Colour forSkin (ModuleId id)
 }
 bool isLightSkin()                 { return lightSkin(); }
 
+juce::Colour readable (juce::Colour c)
+{
+    // Any colour, eased towards black (light skins) or white (dark skins) until it reads at 3:1 on the cards.
+    const auto target = lightSkin() ? juce::Colours::black : juce::Colours::white;
+    for (int step = 0; step <= 20; ++step)
+    {
+        const auto e = c.interpolatedWith (target, (float) step * 0.05f);
+        if (juce::jmin (contrast (e, colours::face), contrast (e, colours::faceLight)) >= 3.0f) return e;
+    }
+    return target;
+}
+
 juce::Colour dormant (ModuleId id)
 {
     // Off: a whisper of the hue, pulled towards the card's own hairline so it never shouts.

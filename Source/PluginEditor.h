@@ -62,7 +62,19 @@ private:
     MagicDealrAudioProcessor& processor;
     juce::AudioProcessorValueTreeState& state;
     md::ui::CustomLookAndFeel lnf;
-    juce::TooltipWindow tooltips { this, 600 };
+    /** Tooltips live in their own desktop window: as a child of the editor, the chamber's OpenGL
+        surface (a native child window on Windows) was drawn over them. Only this editor's
+        components get tips, so two open instances never show the same tip twice. */
+    struct EditorTooltips : juce::TooltipWindow
+    {
+        explicit EditorTooltips (juce::Component& e) : juce::TooltipWindow (nullptr, 600), editor (e) {}
+        juce::String getTipFor (juce::Component& c) override
+        {
+            return (&c == &editor || editor.isParentOf (&c)) ? juce::TooltipWindow::getTipFor (c) : juce::String();
+        }
+        juce::Component& editor;
+    };
+    EditorTooltips tooltips { *this };
 
     Surface surface { *this };
     std::vector<Panel> panels;

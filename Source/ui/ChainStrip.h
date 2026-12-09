@@ -20,6 +20,7 @@ public:
     void setSelected (bool s) { if (s != selected) { selected = s; if (! isShowing()) selGlow = s ? 1.0f : 0.0f; repaint(); } }
     bool isSelected() const noexcept { return selected; }
     void refresh();                 // on state / lock / effective amount (30 Hz from the editor)
+    void updateModRing();           // the macro ring, from the knob and the macros, without lag
     void pop() { popAmount = 1.0f; }
     void startFlip (float delaySeconds) { flipDelay = delaySeconds; flipPhase = 0.0f; flipping = true; }
     bool animate (float dt);        // returns true while something moves

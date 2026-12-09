@@ -1,5 +1,6 @@
 #include "CustomLookAndFeel.h"
 #include "MagicDealrData.h"
+#include "FxColours.h"
 
 namespace md::ui
 {
@@ -368,27 +369,39 @@ void CustomLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
     const auto& props = slider.getProperties();
     const auto tint = props.contains ("tintColour") ? juce::Colour ((juce::uint32) (juce::int64) props["tintColour"]) : colours::accent;
 
-    // Macro modulation ring: an accent arc from the knob value to the value the effect really gets.
+    // Value bar: a 270-degree track around the knob and an arc from the minimum to the value.
+    // It is drawn straight from the slider position in every repaint, with no animation or
+    // highlight that switches on and off, so it grows and shrinks continuously with the hand.
+    const auto arcAt = [&] (float radius, float from, float to)
+    {
+        juce::Path p;
+        p.addCentredArc (centre.x, centre.y, radius, radius, 0.0f,
+                         startAngle + from * (endAngle - startAngle), startAngle + to * (endAngle - startAngle), true);
+        return p;
+    };
+    const float barR = d * 0.5f + 4.0f;
+    const float barW = juce::jmax (2.0f, d * 0.07f);
+    const juce::PathStrokeType barStroke (barW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    g.setColour (colours::shadow.withAlpha (0.35f));
+    g.strokePath (arcAt (barR, 0.0f, 1.0f), barStroke);
+    if (pos > 0.0005f)
+    {
+        g.setColour (fxcolours::readable (tint));
+        g.strokePath (arcAt (barR, 0.0f, pos), barStroke);
+    }
+
+    // Macro modulation: a thinner arc just outside, from the knob value to the value the effect
+    // really gets (computed with the knob, so it moves in the same frame).
     if (slider.getProperties().contains ("mod"))
     {
         const float mod = juce::jlimit (0.0f, 1.0f, (float) slider.getProperties()["mod"]);
-        if (std::abs (mod - pos) > 0.004f)
+        if (std::abs (mod - pos) > 1.0e-4f)
         {
-            juce::Path arc;
-            const float ringR = d * 0.5f + 4.0f;
-            arc.addCentredArc (centre.x, centre.y, ringR, ringR, 0.0f,
-                               startAngle + juce::jmin (pos, mod) * (endAngle - startAngle),
-                               startAngle + juce::jmax (pos, mod) * (endAngle - startAngle), true);
-            g.setColour (tint.withAlpha (0.85f));
-            g.strokePath (arc, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (tint.withAlpha (0.6f));
+            g.strokePath (arcAt (barR + barW * 0.5f + 2.5f, juce::jmin (pos, mod), juce::jmax (pos, mod)),
+                          juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
     }
-
-    const float angle = startAngle + pos * (endAngle - startAngle);
-    const float dotR = juce::jmax (2.2f, d * 0.055f);
-    const auto dot = centre.getPointOnCircumference (d * 0.30f, angle);
-    g.setColour (slider.isMouseButtonDown() ? tint : colours::knobDot);
-    g.fillEllipse (juce::Rectangle<float> (dotR * 2, dotR * 2).withCentre (dot));
 }
 
 //==============================================================================

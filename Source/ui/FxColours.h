@@ -14,6 +14,8 @@ juce::Colour glow (ModuleId id);
 juce::Colour ink (ModuleId id);
 /** The tone that reads on the active skin. */
 juce::Colour forSkin (ModuleId id);
+/** A colour (the accent, for instance) eased only as far as needed to read at 3:1 on the cards. */
+juce::Colour readable (juce::Colour c);
 /** Very faint, desaturated tone for a card that is off. */
 juce::Colour dormant (ModuleId id);
 bool isLightSkin();

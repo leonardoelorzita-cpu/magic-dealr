@@ -36,6 +36,7 @@ MagicDealrAudioProcessorEditor::MagicDealrAudioProcessorEditor (MagicDealrAudioP
       outputKnob (p.getState(), params::outputGain, "salida")
 {
     setLookAndFeel (&lnf);
+    tooltips.setLookAndFeel (&lnf);
     addAndMakeVisible (surface);
 
     // --- top bar
@@ -114,6 +115,7 @@ MagicDealrAudioProcessorEditor::~MagicDealrAudioProcessorEditor()
     skins::changes().removeChangeListener (this);
     processor.removeChangeListener (this);
     saveWindow.reset();
+    tooltips.setLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
 }
 

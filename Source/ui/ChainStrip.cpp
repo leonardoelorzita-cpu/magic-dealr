@@ -32,6 +32,8 @@ ModuleCard::ModuleCard (MagicDealrAudioProcessor& p, ModuleId moduleId)
         processor.getState(), params::amountId (id), amount);
     if (auto* param = processor.getState().getParameter (params::amountId (id)))
         amount.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
+    // The macro ring is recomputed with the knob, in the same repaint: it never trails behind.
+    amount.onValueChange = [this] { updateModRing(); };
 
     setTooltip (utf8 (info (id).description) + "\nclic: abrir  ·  mantén y arrastra: reordenar  ·  luz: encender/apagar  ·  clic derecho: más"_u);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -50,6 +52,18 @@ void ModuleCard::resized()
     amount.setBounds (r.removeFromRight (54).withSizeKeepingCentre (54, 54).translated (2, 0));
 }
 
+void ModuleCard::updateModRing()
+{
+    const float knob = (float) amount.getValue();
+    const float target = processor.isModuleOn (id) ? processor.computeEffectiveAmount (id, knob) : knob;
+    auto& props = amount.getProperties();
+    if (! props.contains ("mod") || std::abs ((float) props["mod"] - target) > 1.0e-4f)
+    {
+        props.set ("mod", target);
+        amount.repaint();
+    }
+}
+
 void ModuleCard::refresh()
 {
     const bool nowOn = processor.isModuleOn (id);
@@ -58,13 +72,7 @@ void ModuleCard::refresh()
     if (std::abs (eff - shownAmount) > 0.01f) { shownAmount = eff; repaint(); }
     amount.getProperties().set ("tintColour", (juce::int64) fxcolours::forSkin (id).getARGB());
 
-    auto& props = amount.getProperties();
-    const float shownMod = props.contains ("mod") ? (float) props["mod"] : -1.0f;
-    if (std::abs (shownMod - eff) > 0.002f)
-    {
-        props.set ("mod", nowOn ? eff : (float) amount.getValue());
-        amount.repaint();
-    }
+    updateModRing();   // macros may have moved
 
     if (! isShowing())   // off screen (snapshot tool): no animation, show the final state
     {

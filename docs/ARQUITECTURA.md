@@ -109,6 +109,6 @@ Contraste medido sobre las tarjetas, peor caso entre `face` y `faceLight`:
 | Texto principal | `#F5ECDC` | 4.65:1 | cumple 4.5:1 |
 | Texto secundario | `#D8CBB2` | 3.40:1 | no cumple 4.5:1 |
 | Texto tenue | `#A9B6C6` | 2.65:1 | no cumple 4.5:1 |
-| Punto de perilla | `#FBF6EE` | 3.33:1 | cumple 3:1 |
+| Punto de perilla (ya no se dibuja) | `#FBF6EE` | 3.33:1 | cumple 3:1 |
 
-Cumplir en los tres niveles exige oscurecer las superficies ~35 %, o dejar un solo color de texto. Los otros tres skins no tienen esta excepción. Para que los diez colores de efecto sigan distinguiéndose en este skin (`tools/palette_check.py`), el tono de wider pasó de `#BF6BFF` a `#C36BFF`.
+Cumplir en los tres niveles exige oscurecer las superficies ~35 %, o dejar un solo color de texto. Los otros tres skins no tienen esta excepción. Para que los diez colores de efecto sigan distinguiéndose en este skin (`tools/palette_check.py`), el tono de wider pasó de `#BF6BFF` a `#C36BFF` en todos los skins. Es un cambio perceptible, aunque pequeño, y aceptado de forma consciente. Con el indicador de las perillas convertido en arco de valor, el punto (`knobDot`) ya no se dibuja; el arco usa el color del efecto o el acento, aclarado u oscurecido hasta 3:1 sobre las tarjetas.
