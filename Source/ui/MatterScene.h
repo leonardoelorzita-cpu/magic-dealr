@@ -78,6 +78,9 @@ const char* vertexShader();
 
 /** Renders the same scene on the CPU into `image` (any size). Used by the snapshot tool and when
     OpenGL is not available. */
-void renderCpu (const Scene& scene, juce::Image& image);
+/** For tests and tools: linear luminance summed over the pixels where a ray hits the matter. */
+struct MatterStats { double luma = 0.0; long hits = 0; double mean() const { return hits > 0 ? luma / (double) hits : 0.0; } };
+
+void renderCpu (const Scene& scene, juce::Image& image, MatterStats* stats = nullptr);
 
 } // namespace md::ui::matter

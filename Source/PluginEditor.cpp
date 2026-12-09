@@ -66,7 +66,9 @@ MagicDealrAudioProcessorEditor::MagicDealrAudioProcessorEditor (MagicDealrAudioP
     chamber.getInputs = [this]
     {
         auto& a = processor.getAnalysis();
-        return MatterVisualizer::Inputs { a.low.load(), a.mid.load(), a.high.load(), a.level.load(), a.levelL.load(), a.levelR.load() };
+        MatterVisualizer::Inputs in { a.low.load(), a.mid.load(), a.high.load(), a.level.load(), a.levelL.load(), a.levelR.load() };
+        in.inLow = a.inLow.load(); in.inMid = a.inMid.load(); in.inHigh = a.inHigh.load(); in.inLevel = a.inLevel.load();
+        return in;
     };
     surface.addAndMakeVisible (chamber);
     surface.addAndMakeVisible (modulePanel);
@@ -193,6 +195,20 @@ void MagicDealrAudioProcessorEditor::updatePhysics()
     p.monoBass = juce::jlimit (0.0f, 1.0f, (value ("wid_monobass") - 20.0f) / 200.0f);
     // Fragmentation: bounces throws pieces off, chaos loosens everything, sparkless breaks off crystals.
     p.fragment = juce::jlimit (0.0f, 1.0f, 0.55f * amountOf (ModuleId::rebotes) + 0.35f * value (params::macros[3]) + 0.3f * p.sparkle);
+
+    // Brightness laws: the material follows the input, and only these effects lighten or darken it,
+    // by how much they are heard (amount x mix) and in which direction they move the spectrum.
+    {
+        auto heard = [&] (ModuleId id) { return amountOf (id) * value (params::mixId (id)); };
+        float shift = 0.0f;
+        shift += 0.5f * heard (ModuleId::pitch) * juce::jlimit (-1.0f, 1.0f, value ("pit_semis") / 24.0f);
+        shift += 0.3f * heard (ModuleId::sparkless) * juce::jlimit (-1.0f, 1.0f, value ("spk_pitch") / 24.0f);
+        shift += 0.25f * heard (ModuleId::enhancer) * 0.5f * (value ("enh_air") + value ("enh_presence"));
+        const float highCut = value (params::highCut);
+        if (highCut > 0.0f && highCut < 19900.0f)   // octaves below 20 kHz, 4 octaves = fully darkened
+            shift -= 0.5f * juce::jlimit (0.0f, 1.0f, std::log2 (20000.0f / highCut) / 4.0f);
+        p.brightShift = shift;
+    }
 
     // Colours: amount x mix of each running effect, and its place in the chain.
     const auto order = processor.getOrder();

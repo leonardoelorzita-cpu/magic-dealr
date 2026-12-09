@@ -435,6 +435,7 @@ void main()
         c += ghostWhite * br * (0.05 + 0.45 * uBands.w + 0.25 * uSurf2.z) * pow (ndv, 1.4);      // translucent, luminous body
         float sp = smoothstep (0.985 + 0.008 * uSurf2.z, 0.995, r1) * 4.0 + smoothstep (0.99, 0.997, r2) * 2.0;
         c += vec3 (1.0) * sp * (1.0 - 0.6 * uSurf2.y) * (1.0 + uSurf2.z) * mix (0.7, 1.6, br);
+        vec3 cBase = c;                                                                                    // the material alone
         if (pres > 0.001)
         {
             c += veinCol * veinAmt * (0.16 + 0.6 * uBands.w + 0.2 * uSurf2.z) * mix (1.0, 0.55, br);     // glowing veins
@@ -448,14 +449,20 @@ void main()
         if (mat > 0.5) c += uShardCol * (0.2 + 0.8 * fres);
         float dissolve = uAir.x * smoothstep (0.6, 0.0, ndv);                                   // reverb: edges melt into mist
         c = mix (c, uMistCol * 0.22 + c * 0.25, dissolve * 0.85);
+        // Tint, then rescale to the base: effects keep their hue but cannot lift the body much above
+        // the luminance of its material, so a sub stays dark under any number of effects.
+        float yBase = dot (cBase, vec3 (0.2126, 0.7152, 0.0722)), yNow = dot (c, vec3 (0.2126, 0.7152, 0.0722));
+        float yLimit = yBase * 1.15 + 0.002;
+        if (yNow > yLimit) c *= yLimit / yNow;
         col = c;
     }
 
     float halo = exp (-max (minD, 0.0) * 5.0);
-    if (! hit) col += glowCol * halo * (0.035 + 0.22 * br + 0.4 * uAir.x);
-    col += uMistCol * mistAcc * (0.8 + 1.4 * uFlow.w);
-    if (uFlow.w > 0.001 && mistAcc > 0.02 && hash12 (floor (frag * 0.5)) > 0.985) col += vec3 (0.6) * uFlow.w * min (mistAcc * 4.0, 1.0);
-    col += uGhostCol * ghostAcc * uGrav.w * 1.6;
+    float around = mix (0.35, 1.0, br);   // halo, mist and ghosts glow less around dark matter
+    if (! hit) col += glowCol * halo * (0.035 + 0.22 * br + 0.4 * uAir.x) * around;
+    col += uMistCol * mistAcc * (0.8 + 1.4 * uFlow.w) * around;
+    if (uFlow.w > 0.001 && mistAcc > 0.02 && hash12 (floor (frag * 0.5)) > 0.985) col += vec3 (0.6) * uFlow.w * min (mistAcc * 4.0, 1.0) * around;
+    col += uGhostCol * ghostAcc * uGrav.w * 1.6 * around;
 
     for (int i = 0; i < 24; i++)
     {
@@ -737,7 +744,7 @@ namespace
             return mixf (n, smoothstep (0.52f, 0.56f, n) * 1.4f, s.mistFrozen);
         }
 
-        V3 pixel (float fx, float fy, float rx, float ry) const
+        V3 pixel (float fx, float fy, float rx, float ry, float* matterLuma = nullptr) const
         {
             float ux = (fx - 0.5f * rx) / ry, uy = (fy - 0.5f * ry) / ry;
             rot (ux, uy, s.sway * 0.12f);
@@ -882,6 +889,7 @@ namespace
                 c += ghostWhite * (br * (0.05f + 0.45f * s.level + 0.25f * s.tension) * std::pow (ndv, 1.4f));
                 const float sp = smoothstep (0.985f + 0.008f * s.tension, 0.995f, r1) * 4.0f + smoothstep (0.99f, 0.997f, r2) * 2.0f;
                 c += V3 (sp * (1.0f - 0.6f * s.frost) * (1.0f + s.tension) * mixf (0.7f, 1.6f, br));
+                const V3 cBase = c;   // the material alone
                 if (pres > 0.001f)
                 {
                     c += veinCol * (veinAmt * (0.16f + 0.6f * s.level + 0.2f * s.tension) * mixf (1.0f, 0.55f, br));
@@ -895,15 +903,21 @@ namespace
                 if (mat > 0.5f) c += shardCol * (0.2f + 0.8f * fres);
                 const float dissolve = s.fog * smoothstep (0.6f, 0.0f, ndv);
                 c = mix3 (c, mistCol * 0.22f + c * 0.25f, dissolve * 0.85f);
+                // Tint, then rescale to the base (as in the shader).
+                const float yBase = 0.2126f * cBase.x + 0.7152f * cBase.y + 0.0722f * cBase.z;
+                const float yNow = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+                const float yLimit = yBase * 1.15f + 0.002f;
+                if (yNow > yLimit) c = c * (yLimit / yNow);
                 col = c;
             }
 
             const float halo = std::exp (-std::max (minD, 0.0f) * 5.0f);
-            if (! hit) col += glowCol * (halo * (0.035f + 0.22f * s.brightness + 0.4f * s.fog));
-            col += mistCol * (mistAcc * (0.8f + 1.4f * s.mistFrozen));
+            const float around = mixf (0.35f, 1.0f, s.brightness);   // halo, mist and ghosts glow less around dark matter
+            if (! hit) col += glowCol * (halo * (0.035f + 0.22f * s.brightness + 0.4f * s.fog) * around);
+            col += mistCol * (mistAcc * (0.8f + 1.4f * s.mistFrozen) * around);
             if (s.mistFrozen > 0.001f && mistAcc > 0.02f && hash12 (std::floor (fx * 0.5f), std::floor (fy * 0.5f)) > 0.985f)
-                col += V3 (0.6f * s.mistFrozen * std::min (mistAcc * 4.0f, 1.0f));
-            col += ghostCol * (ghostAcc * s.ghostGlow * 1.6f);
+                col += V3 (0.6f * s.mistFrozen * std::min (mistAcc * 4.0f, 1.0f) * around);
+            col += ghostCol * (ghostAcc * s.ghostGlow * 1.6f * around);
 
             for (int i = 0; i < s.sparkCount; ++i)
             {
@@ -919,6 +933,7 @@ namespace
             }
 
             col = V3 (1.0f - std::exp (-col.x * 1.15f), 1.0f - std::exp (-col.y * 1.15f), 1.0f - std::exp (-col.z * 1.15f));
+            if (matterLuma != nullptr) *matterLuma = hit ? 0.2126f * col.x + 0.7152f * col.y + 0.0722f * col.z : -1.0f;
             col = V3 (std::pow (col.x, 1.0f / 2.2f), std::pow (col.y, 1.0f / 2.2f), std::pow (col.z, 1.0f / 2.2f));
 
             const float qx = fx / rx, qy = fy / ry;
@@ -942,7 +957,7 @@ namespace
     };
 }
 
-void renderCpu (const Scene& scene, juce::Image& image)
+void renderCpu (const Scene& scene, juce::Image& image, MatterStats* stats)
 {
     const Ctx ctx { scene, V3 (scene.accent[0], scene.accent[1], scene.accent[2]),
                     V3 (scene.fxMix[0], scene.fxMix[1], scene.fxMix[2]),
@@ -955,7 +970,9 @@ void renderCpu (const Scene& scene, juce::Image& image)
         for (int x = 0; x < w; ++x)
         {
             // gl_FragCoord: pixel centres, y up.
-            const V3 c = ctx.pixel ((float) x + 0.5f, (float) (h - 1 - y) + 0.5f, (float) w, (float) h);
+            float luma = -1.0f;
+            const V3 c = ctx.pixel ((float) x + 0.5f, (float) (h - 1 - y) + 0.5f, (float) w, (float) h, stats != nullptr ? &luma : nullptr);
+            if (stats != nullptr && luma >= 0.0f) { stats->luma += luma; ++stats->hits; }
             data.setPixelColour (x, y, juce::Colour::fromFloatRGBA (clampf (c.x, 0.0f, 1.0f), clampf (c.y, 0.0f, 1.0f), clampf (c.z, 0.0f, 1.0f), 1.0f));
         }
 }
