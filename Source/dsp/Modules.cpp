@@ -9,7 +9,7 @@ const std::array<ModuleInfo, numModules>& moduleTable()
         { ModuleId::rebotes,    "rbt", "bounces",    "atrapa trozos del sonido y los hace rebotar a tempo",          Group::movement, 5 },
         { ModuleId::breaker,    "brk", "breaker",    "carriles rítmicos de tiempo, volumen y paneo a tempo",        Group::movement, 5 },
         { ModuleId::pitch,      "pit", "pitch",      "transposición en tiempo real, octavador y deslizamiento",                    Group::movement, 4 },
-        { ModuleId::saturation, "sat", "saturation", "válvula, cinta, diodo, pliegue y bits, sobremuestreo 8x sin aliasing",         Group::color,    2 },
+        { ModuleId::saturation, "sat", "saturation", "válvula, cinta, diodo y pliegue sin aliasing (8x); bits: lo-fi",         Group::color,    2 },
         { ModuleId::tape,       "tap", "tape+noise", "histéresis magnética, wow, flutter y texturas de cinta y vinilo",  Group::color,    2 },
         { ModuleId::enhancer,   "enh", "enhancer",   "cuerpo, claridad, presencia y aire",                               Group::color,    2 },
         { ModuleId::sparkless,  "spk", "sparkless",  "motor granular: texturas nuevas, nubes y atmósferas",         Group::space,    3 },

@@ -23,7 +23,7 @@ namespace
         { "sparkless",  0xff86fffd, 0xff005958 },   // ice aqua: crystals, glitter, very high and very fine
         { "delay",      0xff4db8ff, 0xff00538a },   // azure: distance, echoes travelling through air
         { "reverb",     0xff6073ff, 0xff001eff },   // indigo: depth of a large, dark space
-        { "wider",      0xffbf6bff, 0xff7400cc },   // violet: the widest colour of the visible range, the edges
+        { "wider",      0xffc36bff, 0xff7400cc },   // violet: the widest colour of the visible range, the edges
     } };
 
     bool lightSkin() { return colours::face.getPerceivedBrightness() > 0.5f; }
