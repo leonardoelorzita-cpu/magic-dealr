@@ -90,7 +90,7 @@ private:
     md::MacroMap macroMap;
     md::PresetManager presets;
     md::AnalysisData analysis;
-    md::BandFollower bands;
+    md::BandFollower bands, inputBands;
     md::SafetyLimiter limiter;
 
     juce::SmoothedValue<float> inGain, outGain, globalMix;

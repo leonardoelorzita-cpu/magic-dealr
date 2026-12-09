@@ -26,7 +26,11 @@ class MatterVisualizer : public juce::Component,
                          private juce::OpenGLRenderer
 {
 public:
-    struct Inputs { float low = 0.0f, mid = 0.0f, high = 0.0f, level = 0.0f, levelL = 0.0f, levelR = 0.0f; };
+    struct Inputs
+    {
+        float low = 0.0f, mid = 0.0f, high = 0.0f, level = 0.0f, levelL = 0.0f, levelR = 0.0f;   // the output
+        float inLow = -1.0f, inMid = 0.0f, inHigh = 0.0f, inLevel = 0.0f;   // the input (-1: not given, use the output)
+    };
 
     /** Laws of the chamber. All 0 = neutral. Filled from the running modules by the editor. */
     struct Physics
@@ -62,6 +66,7 @@ public:
         float polarity = 0.0f;    // wider: the mass divides into two bodies, left and right
         float monoBass = 0.0f;    // wider mono bass: a heavy centre and a tense bridge hold the bodies
         float fragment = 0.0f;    // bounces, chaos, sparkless: the cluster loosens and breaks into separate blobs
+        float brightShift = 0.0f; // pitch, sparkless, enhancer, master high cut: lighter (+) or darker (-) material
 
         /** How much of each effect's colour goes into the matter (amount x mix, 0 when off) and its
             position in the chain (0 = first). */

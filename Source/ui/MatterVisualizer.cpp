@@ -131,10 +131,15 @@ void MatterVisualizer::step (float dt)
     sFragment = follow (sFragment, physics.fragment, dt, 0.25f, 0.5f);
 
     // Spectral brightness from the band balance (a cheap centroid): 0 sub-heavy ... 1 bright.
+    // It follows the INPUT, so effects colour the matter but do not change what it is made of;
+    // only the effects that really move the spectrum (pitch, sparkless, enhancer, high cut) shift it.
     {
-        const float sum = in.low + in.mid + in.high;
-        const float raw = sum > 1.0e-3f ? (0.1f * in.low + 0.55f * in.mid + 1.0f * in.high) / sum : 0.3f;
-        const float target = in.level > 0.01f ? juce::jlimit (0.0f, 1.0f, (raw - 0.22f) / 0.55f) : 0.35f;
+        const bool hasInput = in.inLow >= 0.0f;
+        const float lo = hasInput ? in.inLow : in.low, mi = hasInput ? in.inMid : in.mid, hi = hasInput ? in.inHigh : in.high;
+        const float lev = hasInput ? in.inLevel : in.level;
+        const float sum = lo + mi + hi;
+        const float raw = sum > 1.0e-3f ? (0.1f * lo + 0.55f * mi + 1.0f * hi) / sum : 0.3f;
+        const float target = lev > 0.01f ? juce::jlimit (0.0f, 1.0f, (raw - 0.22f) / 0.55f + physics.brightShift) : 0.35f;
         sBright = follow (sBright, target, dt, 0.25f, 0.4f);
     }
 

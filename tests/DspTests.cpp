@@ -719,6 +719,53 @@ static void testChamber()
         expect (broken.spread > whole.spread * 1.4f, "fragmentation pulls the cluster apart (" + juce::String (broken.spread, 2) + " vs " + juce::String (whole.spread, 2) + ")");
     }
 
+    // The material follows the input: with saturation, delay, reverb and wider on, the difference
+    // between a sub and a bright sound keeps at least 70 % of what it is without effects.
+    // Measured on the matter pixels only, averaged over 10 frames (the matter moves).
+    {
+        using In = md::ui::MatterVisualizer::Inputs;
+        auto measure = [] (In in, bool effects)
+        {
+            auto v = std::make_unique<md::ui::MatterVisualizer>();
+            v->setSize (600, 300);
+            v->getInputs = [in] { return in; };
+            md::ui::MatterVisualizer::Physics ph;
+            if (effects)   // the four effects at their defaults, as the editor maps them
+            {
+                ph.heat = 0.5f; ph.ghosts = 0.6f; ph.echoes = 0.4f; ph.fog = 0.6f; ph.polarity = 0.5f;
+                for (auto id : { ModuleId::saturation, ModuleId::delay, ModuleId::reverb, ModuleId::wider })
+                    ph.colourAmount[(size_t) id] = 0.5f;
+                ph.slot[(size_t) ModuleId::delay] = 1; ph.slot[(size_t) ModuleId::reverb] = 2; ph.slot[(size_t) ModuleId::wider] = 3;
+            }
+            v->setPhysics (ph);
+            v->advance (3.0, 180);
+            double sum = 0.0;
+            for (int frame = 0; frame < 10; ++frame)
+            {
+                v->advance (0.3, 18);
+                juce::Image im (juce::Image::RGB, 160, 80, true);
+                md::ui::matter::MatterStats stats;
+                md::ui::matter::renderCpu (v->getScene(), im, &stats);
+                sum += stats.mean();
+            }
+            return sum / 10.0;
+        };
+        // Bands measured on the snapshot tool's test signals: clean, and after the four effects.
+        auto with = [] (std::array<float, 4> out, std::array<float, 4> input)
+        {
+            In in { out[0], out[1], out[2], out[3], out[3], out[3] };
+            in.inLow = input[0]; in.inMid = input[1]; in.inHigh = input[2]; in.inLevel = input[3];
+            return in;
+        };
+        const std::array<float, 4> subClean { 0.72f, 0.41f, 0.02f, 0.65f }, brightClean { 0.09f, 0.32f, 0.46f, 0.28f };
+        const std::array<float, 4> subFx { 0.83f, 0.83f, 0.10f, 0.83f }, brightFx { 0.21f, 0.48f, 0.66f, 0.44f };
+        const double clean = measure (with (brightClean, brightClean), false) - measure (with (subClean, subClean), false);
+        const double fx = measure (with (brightFx, brightClean), true) - measure (with (subFx, subClean), true);
+        const double kept = clean > 0.0 ? fx / clean : 0.0;
+        std::cout << "    sub / bright difference kept with four effects: " << juce::String (kept * 100.0, 0) << "%" << std::endl;
+        expect (kept >= 0.7, "with four effects a sub stays darker than a bright sound (" + juce::String (kept * 100.0, 0) + "% of the clean difference, need 70 %)");
+    }
+
     // Ten distinct colours (contrast on every skin is checked by tools/palette_check.py).
     for (int i = 0; i < md::numModules; ++i)
         for (int j = i + 1; j < md::numModules; ++j)

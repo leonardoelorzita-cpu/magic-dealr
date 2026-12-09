@@ -68,12 +68,12 @@ Puntos a tener en cuenta para afinar:
 
 ### Datos de entrada (hilo de UI, 60 Hz)
 
-- **Audio**: el procesador publica en atómicos 3 bandas (graves/medios/agudos), el nivel y el nivel L/R. El visualizador los sigue con envolventes de ataque y liberación separadas.
+- **Audio**: el procesador publica en atómicos 3 bandas (graves/medios/agudos), el nivel y el nivel L/R de la salida, y las mismas bandas y nivel de la **entrada** (después de la ganancia de entrada, antes de la cadena). El visualizador los sigue con envolventes de ataque y liberación separadas.
 - **Estado de los efectos**: `PluginEditor::updatePhysics` reúne en `Physics` la cantidad × mezcla de cada módulo encendido, su posición en la cadena y sus parámetros clave. Por ejemplo: semitonos de pitch, congelar/reversa/paneo de breaker, golpes de bounces, calor de saturation, wow/flutter, feedback del delay, niebla de la reverb, polaridad y graves mono de wider, y **fragmentación** = 0.55·bounces + 0.35·caos + 0.3·sparkless.
 
 ### Física (`MatterVisualizer::step`)
 
-1. **Brillo espectral** (centroide barato): `(0.1·graves + 0.55·medios + 1.0·agudos) / suma`, normalizado a 0..1. En silencio tiende a 0.35.
+1. **Brillo espectral** (centroide barato) **de la entrada**: `(0.1·graves + 0.55·medios + 1.0·agudos) / suma`, normalizado a 0..1. En silencio tiende a 0.35. Los efectos no cambian de qué está hecha la materia; solo la desplazan las leyes de brillo (`Physics::brightShift`, cantidad × mezcla de cada uno): pitch `0.5·semitonos/24`, sparkless `0.3·tono/24`, enhancer `0.25·(aire + presencia)/2`, y el corte maestro de agudos oscurece hasta `−0.5` a 4 octavas por debajo de 20 kHz.
 2. **Densidad** = pitch + (brillo − 0.45)·1.1. La materia grave pesa: se hunde, es más lenta y está más amortiguada. La brillante es ligera: flota, es nerviosa y tiene más flujo.
 3. **Volumen con muelle**: el objetivo es `0.3 + 1.2·nivel^0.6`. El muelle es subamortiguado (k ≈ 70, menor si la materia pesa) y cada transitorio (envolvente rápida por encima de la lenta) le da un golpe hacia fuera. El resultado: la masa se contrae mucho en silencio y se infla y rebota con cada golpe. Su escala varía entre 0.15 y 2.3.
 4. **Cúmulo de 7 núcleos** de tamaño parecido. Cada uno:
@@ -88,6 +88,7 @@ Puntos a tener en cuenta para afinar:
 - **GPU**: shader GLSL 1.10 que hace raymarching de un SDF de metaballs unidas con *smooth-min*. Antes de evaluarse, el espacio se deforma con un *warp* tipo curl (`uMatter.y`). La calidad es adaptativa (`uQuality`: pasos y paso de volumen según el tiempo de cuadro).
 - **Material** (`uMatter.x` = brillo): va de **obsidiana/grafito** (cuerpo casi negro, reflejos sobrios) a **blanco fantasma** (cuerpo translúcido claro, Fresnel y especular más fuertes, brillo interno y halo luminoso).
 - **Color de los efectos**: cada efecto aporta una "vena" (ruido en capas). En cada punto domina la vena más fuerte (softmax `exp(12·vena)`), así los colores no se promedian en un centro marrón. Además hay tinte dicroico (iridiscencia) y un borde Fresnel con el color del efecto más presente.
+- **Teñir y reescalar**: los efectos tiñen el cuerpo, pero su luminancia no puede pasar de 1.15 veces la del material sin efectos; si la pasa, el color se escala hacia abajo conservando el tono. Halo, niebla y fantasmas se multiplican por `mix(0.35, 1, brillo)`. Así un grave sigue oscuro con cualquier número de efectos. La prueba exige que, con saturation, delay, reverb y wider, la diferencia grave/agudo conserve al menos el 70 % de la de sin efectos, medida solo sobre los píxeles de materia (`MatterStats`) y promediada en 10 fotogramas.
 - **CPU**: `renderCpu` replica el shader línea a línea. Lo usan las pruebas, el snapshot y el respaldo sin OpenGL. La paridad se comprueba renderizando el mismo `Scene` en GPU (Mesa EGL): diferencia media ≈ 1.8/255.
 
 ## 6. Verificación
