@@ -38,7 +38,8 @@ Todos derivan de `FxModule` (`prepare / reset / process(buffer, n, ctx, amount) 
 - El orden por defecto es el de la tabla (0→9). El usuario lo cambia arrastrando tarjetas o los puntos de la barra **CADENA**. El botón **orden** ofrece las 6 permutaciones de grupos (Movimiento/Color/Espacio, con wider siempre al final) y el orden de fábrica.
 - El orden se guarda empaquetado en un atómico (`pendingOrder`). Al cambiarlo, `FxChain` funde la cadena hacia la señal de entrada en 6 ms, intercambia el orden en silencio y vuelve a subir. No hay clics ni locks.
 - **Módulo apagado = coste cero**: cuando su ganancia `on` ha llegado a 0, el módulo ni se procesa. Al encenderlo se hace `reset()` para que arranque limpio.
-- **Compensación de latencia**: cada módulo con latencia (pitch, saturation) lleva su propia línea de retardo para la señal seca, alineada con la húmeda. La latencia total que se informa al host es la suma de los módulos que están sonando, y se actualiza en cuanto cambia.
+- **Compensación de latencia**: cada módulo con latencia (pitch, saturation, tape+noise) lleva su propia línea de retardo para la señal seca, alineada con la húmeda. Saturation y Tape+Noise reportan su latencia siempre, encendidos o apagados (414 muestras a 48 kHz): apagados son solo una línea de retardo. Así encenderlos o apagarlos no cambia la latencia y FL Studio no tiene que recalcular la compensación con la reproducción en marcha (no lo hace). Pitch suma sus 5760 muestras solo mientras está encendido; encenderlo o apagarlo mientras suena corta el audio hasta que se detiene y reanuda la reproducción.
+- **Mezcla general**: la copia de la señal original se retrasa lo mismo que la cadena, con un fundido de 20 ms cuando cambia la latencia, para que la mezcla por debajo de 100 % no cancele frecuencias.
 
 ## 4. Suavizado, mezcla y ganancia
 

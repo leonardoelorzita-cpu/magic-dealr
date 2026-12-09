@@ -196,17 +196,19 @@ static void testProcessor()
 
     juce::AudioBuffer<float> b (2, block);
     juce::MidiBuffer midi;
+    // Transparent apart from the latency the plug-in reports (the host compensates it).
     float maxError = 0.0f;
+    const int lat = proc.getLatencySamples();
+    auto input = [] (int ch, long n) { return n < 0 ? 0.0f : 0.3f * std::sin ((float) n * 0.01f + (float) ch); };
     for (int i = 0; i < 20; ++i)
     {
         for (int ch = 0; ch < 2; ++ch)
             for (int s = 0; s < block; ++s)
-                b.setSample (ch, s, 0.3f * std::sin ((float) (i * block + s) * 0.01f + (float) ch));
-        juce::AudioBuffer<float> in (b);
+                b.setSample (ch, s, input (ch, (long) (i * block + s)));
         proc.processBlock (b, midi);
         for (int ch = 0; ch < 2; ++ch)
             for (int s = 0; s < block; ++s)
-                maxError = juce::jmax (maxError, std::abs (b.getSample (ch, s) - in.getSample (ch, s)));
+                maxError = juce::jmax (maxError, std::abs (b.getSample (ch, s) - input (ch, (long) (i * block + s) - lat)));
     }
     expect (maxError < 1.0e-5f, "default state is transparent (error " + juce::String (maxError, 7) + ")");
 
@@ -328,18 +330,25 @@ static void testEffects()
         p.prepareToPlay (48000.0, 512);
         for (auto& m : moduleTable()) p.setModuleOn (m.id, false);
         juce::MidiBuffer midi;
-        juce::AudioBuffer<float> b (2, 512), in (2, 512);
+        juce::AudioBuffer<float> b (2, 512);
         juce::Random rnd (11);
         float worst = 0.0f;
+        const int lat = p.getLatencySamples();   // fixed latency of saturation and tape+noise
+        std::vector<float> history[2];
         for (int blk = 0; blk < 100; ++blk)
         {
             for (int ch = 0; ch < 2; ++ch)
-                for (int s = 0; s < 512; ++s) in.setSample (ch, s, (rnd.nextFloat() * 2.0f - 1.0f) * 0.7f);
-            b.makeCopyOf (in);
+                for (int s = 0; s < 512; ++s)
+                {
+                    const float v = (rnd.nextFloat() * 2.0f - 1.0f) * 0.7f;
+                    b.setSample (ch, s, v);
+                    history[ch].push_back (v);
+                }
             p.processBlock (b, midi);
             if (blk > 10)
                 for (int ch = 0; ch < 2; ++ch)
-                    for (int s = 0; s < 512; ++s) worst = juce::jmax (worst, std::abs (b.getSample (ch, s) - in.getSample (ch, s)));
+                    for (int s = 0; s < 512; ++s)
+                        worst = juce::jmax (worst, std::abs (b.getSample (ch, s) - history[ch][(size_t) (blk * 512 + s - lat)]));
         }
         expect (worst < 1.0e-6f, "everything off nulls against the input (max diff " + juce::String (worst, 9) + ")");
     }
@@ -365,11 +374,12 @@ static void testEffects()
         p.setPlayConfigDetails (2, 2, 48000.0, 512);
         p.prepareToPlay (48000.0, 512);
         soloModule (p, ModuleId::pitch, 1.0f);
+        const int fixedLatency = p.getLatencySamples();   // saturation + tape+noise, always reported
         run (p, 4);
-        expect (p.getLatencySamples() > 1000, "pitch reports its latency (" + juce::String (p.getLatencySamples()) + ")");
+        expect (p.getLatencySamples() > fixedLatency + 1000, "pitch reports its latency (" + juce::String (p.getLatencySamples()) + ")");
         p.setModuleOn (ModuleId::pitch, false);
         run (p, 20);
-        expect (p.getLatencySamples() == 0, "latency goes back to 0 when pitch is off");
+        expect (p.getLatencySamples() == fixedLatency, "latency goes back to the fixed " + juce::String (fixedLatency) + " when pitch is off");
     }
 
     {   // Pitch really transposes: a steady 220 Hz sine comes out near 440 Hz (+12 semitones).
@@ -725,6 +735,90 @@ static void testChamber()
             expect (md::ui::fxcolours::glow ((md::ModuleId) i) != md::ui::fxcolours::glow ((md::ModuleId) j), "each effect has its own colour");
 }
 
+static void testGlobalMixLatency()
+{
+    section ("global mix stays aligned with the chain latency");
+    // A module with latency and its own mix at 0 only delays the signal; with the global mix at 50 %,
+    // any frequency where dry and wet are out of phase would cancel if the dry were not delayed too.
+    struct Case { const char* key; double lat; };
+    for (auto c : { Case { "sat", 65.0 }, Case { "tap", 349.0 } })
+        for (int block : { 512, 1000 })
+            for (double mult : { 0.5, 1.0, 1.5 })
+            {
+                const double f = mult * 48000.0 / c.lat;
+                auto level = [&] (float mix)
+                {
+                    MagicDealrAudioProcessor p;
+                    p.setPlayConfigDetails (2, 2, 48000.0, block);
+                    p.prepareToPlay (48000.0, block);
+                    p.setParameterValue (juce::String (c.key) + "_on", 1.0f);
+                    p.setParameterValue (juce::String (c.key) + "_mix", 0.0f);
+                    if (juce::String (c.key) == "tap") p.setParameterValue ("tap_noise", 0.0f);
+                    p.setParameterValue (params::limiter, 0.0f);
+                    p.setParameterValue (params::mix, mix);
+                    juce::AudioBuffer<float> b (2, block);
+                    juce::MidiBuffer midi;
+                    double acc = 0.0; long n = 0, count = 0;
+                    for (int k = 0; k < 96000 / block; ++k)
+                    {
+                        for (int i = 0; i < block; ++i, ++n)
+                        {
+                            const float v = (float) (0.2 * std::sin (juce::MathConstants<double>::twoPi * f * (double) n / 48000.0));
+                            b.setSample (0, i, v); b.setSample (1, i, v);
+                        }
+                        p.processBlock (b, midi);
+                        if (k > 48000 / block)
+                            for (int i = 0; i < block; ++i) { acc += (double) b.getSample (0, i) * b.getSample (0, i); ++count; }
+                    }
+                    return std::sqrt (acc / (double) count);
+                };
+                const double db = 20.0 * std::log10 (level (0.5f) / level (1.0f) + 1.0e-12);
+                expect (std::abs (db) < 0.1, juce::String (c.key) + " at " + juce::String (f, 1) + " Hz, block " + juce::String (block)
+                                                + ": mix 50 % within 0.1 dB of 100 % (" + juce::String (db, 3) + " dB)");
+            }
+}
+
+static void testFixedLatency()
+{
+    section ("saturation and tape+noise keep a fixed latency");
+    // Switching them on or off while a tone plays must not change the latency nor jump in time.
+    for (const char* key : { "sat", "tap" })
+    {
+        MagicDealrAudioProcessor p;
+        p.setPlayConfigDetails (2, 2, 48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        p.setParameterValue (juce::String (key) + "_mix", 0.0f);
+        p.setParameterValue ("tap_noise", 0.0f);
+        p.setParameterValue (params::limiter, 0.0f);
+        const int before = p.getLatencySamples();
+        juce::AudioBuffer<float> b (2, 512);
+        juce::MidiBuffer midi;
+        long n = 0; float prev = 0.0f, steady = 0.0f, switching = 0.0f; int during = -1;
+        for (int k = 0; k < 400; ++k)
+        {
+            if (k == 150) p.setParameterValue (juce::String (key) + "_on", 1.0f);
+            if (k == 300) p.setParameterValue (juce::String (key) + "_on", 0.0f);
+            for (int i = 0; i < 512; ++i, ++n)
+            {
+                const float v = (float) (0.5 * std::sin (juce::MathConstants<double>::twoPi * 97.0 * (double) n / 48000.0));
+                b.setSample (0, i, v); b.setSample (1, i, v);
+            }
+            p.processBlock (b, midi);
+            if (k == 200) during = p.getLatencySamples();
+            for (int i = 0; i < 512; ++i)
+            {
+                const float d = std::abs (b.getSample (0, i) - prev);
+                prev = b.getSample (0, i);
+                if (k > 20 && k < 140) steady = juce::jmax (steady, d);
+                else if (k >= 150) switching = juce::jmax (switching, d);
+            }
+        }
+        expect (before == during && during == p.getLatencySamples(), juce::String (key) + ": latency stays " + juce::String (before)
+                                                                    + " (on: " + juce::String (during) + ")");
+        expect (switching < steady * 1.05f, juce::String (key) + ": no jump when switched (" + juce::String (switching, 4) + " vs " + juce::String (steady, 4) + ")");
+    }
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -734,6 +828,8 @@ int main()
     testLimiterAndBands();
     testProcessor();
     testEffects();
+    testGlobalMixLatency();
+    testFixedLatency();
     testChamber();
     std::cout << checks - failures << " / " << checks << " checks passed" << std::endl;
     return failures == 0 ? 0 : 1;
