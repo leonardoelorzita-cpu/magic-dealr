@@ -22,7 +22,7 @@ Plugin **VST3 Effect** (+ app **Standalone** para pruebas) hecho en **C++ / JUCE
 | Space | **Reverb** | Dos motores. **Convolución** con la biblioteca de **100 espacios** (convolución particionada no uniforme, latencia cero, carga en segundo plano; tamaño reescala la cola, damping, freeze que captura la cola). **Algorítmico**: FDN de **16 líneas** con matriz Householder, reflexiones tempranas por modo, decaimiento RT60 exacto por línea, damping, 4 difusores por lado, líneas moduladas. Comunes: pre-delay, low cut, ducking, ancho |
 | Output | **Wider** | Crossover Linkwitz-Riley con graves en mono, mid/side, micro-shift o Haas, siempre sumado al lado S para que la suma mono no cambie |
 
-Además: **low cut / high cut master**, latencia dinámica (solo cuentan los efectos encendidos), limitador de seguridad y 36 presets de fábrica. Con todo apagado el plugin es **transparente** (null test en las pruebas).
+Además: **low cut / high cut master**, latencia fija para Saturation y Tape+Noise (8.6 ms a 48 kHz, encendidos o no) y la de Pitch solo cuando está encendido, limitador de seguridad y 36 presets de fábrica. Con todo apagado el plugin es **transparente**, salvo esa latencia que el host compensa (null test en las pruebas).
 
 ## Cómo se usa
 

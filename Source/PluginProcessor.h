@@ -110,6 +110,11 @@ private:
     std::array<std::atomic<float>, md::numModules> effectiveAmount {};
 
     std::array<juce::ValueTree, 2> abStates;
+
+    // The global dry, delayed like the chain so the mix knob never comb-filters.
+    std::array<md::dsp::DelayLine, 2> globalDryDelay;
+    int dryLatency = 0, dryLatencyOld = 0;
+    juce::SmoothedValue<float> dryLatencyFade;
     int abSlot = 0;
     juce::Random random;
 
