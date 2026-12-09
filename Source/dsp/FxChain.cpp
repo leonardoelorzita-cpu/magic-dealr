@@ -56,17 +56,29 @@ void FxChain::runModule (int id, juce::AudioBuffer<float>& buffer, int numSample
     on.setTargetValue (c.on ? 1.0f : 0.0f);
     mix.setTargetValue (juce::jlimit (0.0f, 1.0f, c.mix));
 
+    // Saturation and Tape+Noise always add their latency, on or off, so the host never has to
+    // re-compensate when they are switched (FL Studio does not while playing). Off, they are a plain delay.
+    const bool fixedLatency = latency[(size_t) id] > 0 && id != (int) ModuleId::pitch;
+
     if (! c.on && ! on.isSmoothing() && on.getCurrentValue() <= 0.0f)
     {
         if (running[(size_t) id]) running[(size_t) id] = false;
         mix.setCurrentAndTargetValue (mix.getTargetValue());
-        return;   // off and silent: skipped, costs nothing
+        if (fixedLatency)
+            for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
+            {
+                auto& line = dryDelay[(size_t) id][(size_t) ch];
+                float* x = buffer.getWritePointer (ch);
+                for (int i = 0; i < numSamples; ++i) { line.push (x[i]); x[i] = line.readInt (latency[(size_t) id] + 1); }
+            }
+        return;   // off: skipped (only a delay line when its latency is fixed)
     }
 
     if (! running[(size_t) id])
     {
         modules[(size_t) id]->reset();   // starts clean every time it is switched on
-        for (auto& d : dryDelay[(size_t) id]) d.reset();
+        if (! fixedLatency)
+            for (auto& d : dryDelay[(size_t) id]) d.reset();
         running[(size_t) id] = true;
     }
 
@@ -154,7 +166,7 @@ int FxChain::getLatencySamples() const
 {
     int total = 0;
     for (int i = 0; i < numModules; ++i)
-        if (running[(size_t) i]) total += latency[(size_t) i];
+        if (running[(size_t) i] || (latency[(size_t) i] > 0 && i != (int) ModuleId::pitch)) total += latency[(size_t) i];
     return total;
 }
 
