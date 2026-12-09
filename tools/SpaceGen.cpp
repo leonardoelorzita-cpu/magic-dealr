@@ -1,6 +1,6 @@
 // SpaceGen: renders the Magic Dealr sound library (Source/dsp/SpaceLibrary.h) from physical models.
 // Usage: MagicDealrSpaceGen <output folder> [--only name] [--force]
-// Writes 24-bit / 48 kHz stereo WAV files and a version stamp; files of the current version are kept.
+// Writes 24-bit / 48 kHz stereo FLAC files (lossless) and a version stamp; files of the current version are kept.
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_dsp/juce_dsp.h>
@@ -616,13 +616,15 @@ Stereo renderTexture (const Texture& tex, unsigned seed)
 }
 
 //==============================================================================
-bool writeWav (const juce::File& file, const Stereo& data)
+bool writeFlac (const juce::File& file, const Stereo& data)
 {
+    // FLAC is lossless: the 24-bit samples read back exactly as written, at about 40 % of the WAV size.
     file.deleteFile();
-    juce::WavAudioFormat wav;
+    juce::FlacAudioFormat flac;
     std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
     if (stream == nullptr) return false;
-    auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (fs).withNumChannels (2).withBitsPerSample (24));
+    auto writer = flac.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (fs).withNumChannels (2)
+                                                    .withBitsPerSample (24).withQualityOptionIndex (8));
     if (writer == nullptr) return false;
     const float* chans[2] { data[0].data(), data[1].data() };
     return writer->writeFromFloatArrays (chans, 2, (int) data[0].size());
@@ -641,6 +643,8 @@ int main (int argc, char** argv)
     folder.createDirectory();
     const auto stamp = folder.getChildFile ("version.txt");
     const bool force = args.contains ("--force") || stamp.loadFileAsString().trim().getIntValue() != version;
+    // Library version 1 was WAV: never let old files ride along into the bundle.
+    for (auto old : folder.findChildFiles (juce::File::findFiles, false, "*.wav")) old.deleteFile();
     const int onlyIndex = args.indexOf ("--only");
     const juce::String only = onlyIndex >= 0 ? args[onlyIndex + 1] : juce::String();
 
@@ -648,8 +652,8 @@ int main (int argc, char** argv)
     std::atomic<bool> failed { false };
     auto save = [&] (const juce::String& name, const Stereo& data)
     {
-        const auto f = folder.getChildFile (name + ".wav");
-        const bool ok = writeWav (f, data);
+        const auto f = folder.getChildFile (name + ".flac");
+        const bool ok = writeFlac (f, data);
         const std::lock_guard<std::mutex> lock (printLock);
         std::cout << (ok ? "  " : "  FAILED ") << name << "  " << juce::String (data[0].size() / fs, 2) << " s, peak "
                   << juce::String (peakOf (data), 3) << std::endl;
@@ -658,7 +662,7 @@ int main (int argc, char** argv)
     auto needed = [&] (const juce::String& name)
     {
         if (only.isNotEmpty() && ! name.startsWith (only)) return false;
-        return force || ! folder.getChildFile (name + ".wav").existsAsFile();
+        return force || ! folder.getChildFile (name + ".flac").existsAsFile();
     };
 
     // Plates first: each one already uses every core.

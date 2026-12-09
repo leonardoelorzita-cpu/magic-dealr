@@ -118,6 +118,6 @@ inline constexpr std::array<Texture, 8> textures { {
 inline constexpr const char* folderName = "MagicDealrLibrary";
 inline constexpr double sampleRate = 48000.0;
 /** Bump when a model changes: the generator re-renders files with an older version. */
-inline constexpr int version = 1;
+inline constexpr int version = 2;   // 2: files stored as lossless 24-bit FLAC
 
 } // namespace md::library

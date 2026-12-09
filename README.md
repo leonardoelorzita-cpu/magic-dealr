@@ -81,7 +81,7 @@ Si la GPU se queda atrás, el shader baja su calidad solo (menos pasos, más lar
 
 ### Calidad de audio y biblioteca de sonido
 
-El plugin pesa unos **195 MB**: casi todo es su **biblioteca de sonido**, no código. No hay grabaciones de otros productos: cada archivo se **sintetiza a partir de un modelo físico** con `tools/SpaceGen.cpp` durante la compilación (unos 30 s) y viaja dentro del bundle (`Magic Dealr.vst3/Contents/Resources/MagicDealrLibrary`; en el Standalone, junto al `.exe`). El catálogo está en `Source/dsp/SpaceLibrary.h`.
+El plugin pesa unos **80 MB**: casi todo es su **biblioteca de sonido**, no código, guardada en **FLAC sin pérdida** (en WAV ocupaba 194 MB; el audio es idéntico). No hay grabaciones de otros productos: cada archivo se **sintetiza a partir de un modelo físico** con `tools/SpaceGen.cpp` durante la compilación (unos 30 s) y viaja dentro del bundle (`Magic Dealr.vst3/Contents/Resources/MagicDealrLibrary`; en el Standalone, junto al `.exe`). El catálogo está en `Source/dsp/SpaceLibrary.h`.
 
 - **100 respuestas de impulso** (50 espacios × micrófono cerca/lejos, 24-bit / 48 kHz): cuartos y estudios, cámaras, salas, iglesias y grandes espacios con el **método de fuentes imagen** (reflexiones tempranas por banda de octava, con dispersión) y una cola estadística con RT60 de **Eyring** por banda, absorción del aire y coherencia entre canales que baja con la frecuencia; **placas** de acero por **síntesis modal** de una placa delgada de Kirchhoff (decenas de miles de modos, excitador y pastillas colocados sobre la placa); **resortes** con el modelo paramétrico de cadenas de allpass dispersivos; nubes, compuerta y reversa. El RT60 medido de cada espacio coincide con su objetivo (p. ej. sala de conciertos 2.08 s para 2.10 s a 500 Hz).
 - **8 texturas** de 32 s en loop sin costura: cinta, casete (con dropouts), vinilo limpio/polvoso/gastado (clics con resonancia, polvo que vuelve en cada vuelta del disco a 33⅓ rpm, rumble), shellac 78 rpm, zumbido de red con rizado de rectificador y radio AM.
@@ -106,7 +106,7 @@ Cada `push` a `main` compila en Windows, corre las pruebas y valida el VST3 con 
 
 1. Pestaña **Actions** → el último run de **Build Magic Dealr**.
 2. Descarga el artifact **MagicDealr-Windows-VST3** (y si quieres **MagicDealr-Windows-Standalone**).
-3. Copia la carpeta `Magic Dealr.vst3` **completa** (incluye la biblioteca de sonido, ~190 MB) a `C:\Program Files\Common Files\VST3`.
+3. Copia la carpeta `Magic Dealr.vst3` **completa** (incluye la biblioteca de sonido, ~76 MB) a `C:\Program Files\Common Files\VST3`.
 4. En FL Studio: **Options → Manage plugins → Find installed plugins**. Aparece como **Magic Dealr** de **w Dealr** (Effects).
 
 Con un tag `v0.1.0` (o un *release*), los `.zip` se adjuntan al release.

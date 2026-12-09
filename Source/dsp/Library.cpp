@@ -46,7 +46,7 @@ juce::String impulseName (int index)
 juce::File impulseFile (int index)
 {
     index = juce::jlimit (0, numImpulseResponses - 1, index);
-    return folder().getChildFile (juce::String (spaces[(size_t) (index / numMicPositions)].file) + micSuffix[index % numMicPositions] + ".wav");
+    return folder().getChildFile (juce::String (spaces[(size_t) (index / numMicPositions)].file) + micSuffix[index % numMicPositions] + ".flac");
 }
 
 float impulseDecay (int index)
@@ -57,14 +57,14 @@ float impulseDecay (int index)
 
 juce::File textureFile (int index)
 {
-    return folder().getChildFile (juce::String (textures[(size_t) juce::jlimit (0, (int) textures.size() - 1, index)].file) + ".wav");
+    return folder().getChildFile (juce::String (textures[(size_t) juce::jlimit (0, (int) textures.size() - 1, index)].file) + ".flac");
 }
 
 bool readStereo (const juce::File& file, juce::AudioBuffer<float>& out, double& fileSampleRate)
 {
     if (! file.existsAsFile()) return false;
-    juce::WavAudioFormat wav;
-    std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (file.createInputStream().release(), true));
+    juce::FlacAudioFormat flac;   // lossless; decoded on the loader thread, never on the audio thread
+    std::unique_ptr<juce::AudioFormatReader> reader (flac.createReaderFor (file.createInputStream().release(), true));
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->lengthInSamples > (juce::int64) (60 * 192000)) return false;
     const int n = (int) reader->lengthInSamples;
     out.setSize (2, n, false, true, false);

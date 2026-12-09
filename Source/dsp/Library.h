@@ -22,7 +22,7 @@ juce::File impulseFile (int index);
 float impulseDecay (int index);
 juce::File textureFile (int index);
 
-/** Reads a WAV into a stereo buffer (mono is doubled). Returns false if the file is missing or broken. */
+/** Reads a library file (FLAC) into a stereo buffer (mono is doubled). Returns false if the file is missing or broken. */
 bool readStereo (const juce::File& file, juce::AudioBuffer<float>& out, double& fileSampleRate);
 
 /** Prepares buffers on a background thread and hands them to the audio thread wait-free.

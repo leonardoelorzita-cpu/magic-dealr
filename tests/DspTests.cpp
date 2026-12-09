@@ -8,6 +8,7 @@
 #include "ui/MatterScene.h"
 #include "ui/FxColours.h"
 #include "ui/MatterVisualizer.h"
+#include "PluginEditor.h"
 #include "dsp/Library.h"
 #include <iostream>
 #include <functional>
@@ -493,6 +494,18 @@ static void testEffects()
     }
 
     if (md::library::available())
+    {   // The library is stored as lossless FLAC and reads back at 48 kHz.
+        juce::AudioBuffer<float> ir, tex;
+        double irRate = 0.0, texRate = 0.0;
+        expect (md::library::impulseFile (0).hasFileExtension ("flac") && md::library::readStereo (md::library::impulseFile (0), ir, irRate)
+                    && irRate == 48000.0 && ir.getNumSamples() > 1000,
+                "library impulse responses are FLAC and load (" + juce::String (ir.getNumSamples()) + " samples)");
+        expect (md::library::textureFile (0).hasFileExtension ("flac") && md::library::readStereo (md::library::textureFile (0), tex, texRate)
+                    && texRate == 48000.0 && tex.getNumSamples() > 48000,
+                "library textures are FLAC and load (" + juce::String (tex.getNumSamples()) + " samples)");
+    }
+
+    if (md::library::available())
     {   // Convolution reverb: the library space loads in the background, rings, and sits near the algorithmic level.
         float diffs[2] {}, tails[2] {};
         for (int engineIndex = 0; engineIndex < 2; ++engineIndex)
@@ -866,6 +879,51 @@ static void testFixedLatency()
     }
 }
 
+static void testCardOnStates()
+{
+    section ("selecting an effect never switches another one on or off");
+    // The panel's "activo" button is re-attached to the selected effect's on parameter. The old
+    // attachment must be gone before the new one pushes its value into the button, or it writes
+    // that value into the previously selected effect.
+    MagicDealrAudioProcessor p;
+    p.setPlayConfigDetails (2, 2, 48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    for (int i = 0; i < numModules; ++i) p.setModuleOn ((ModuleId) i, false);
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+    auto* editor = dynamic_cast<MagicDealrAudioProcessorEditor*> (ed.get());
+    expect (editor != nullptr, "the editor opens");
+    if (editor == nullptr) return;
+    const auto a = ModuleId::saturation, b = ModuleId::delay;
+
+    // Case 1: A selected, B switched on, then B selected: A must stay off.
+    editor->selectModule (a);
+    p.setModuleOn (b, true);
+    editor->selectModule (b);
+    expect (! p.isModuleOn (a), "selecting an effect that is on leaves the previous one off");
+    expect (p.isModuleOn (b), "the selected effect keeps its own state (on)");
+
+    // Case 2: A selected and switched on, then B (off) selected: A must stay on.
+    p.setModuleOn (b, false);
+    editor->selectModule (a);
+    p.setModuleOn (a, true);
+    editor->selectModule (b);
+    expect (p.isModuleOn (a), "selecting an effect that is off leaves the previous one on");
+    expect (! p.isModuleOn (b), "the selected effect keeps its own state (off)");
+
+    // Every pair, both ways: nothing but the clicked effect ever changes.
+    for (int i = 0; i < numModules; ++i)
+        for (int j = 0; j < numModules; ++j)
+        {
+            if (i == j) continue;
+            for (int k = 0; k < numModules; ++k) p.setModuleOn ((ModuleId) k, k % 3 == 0);
+            editor->selectModule ((ModuleId) i);
+            editor->selectModule ((ModuleId) j);
+            bool same = true;
+            for (int k = 0; k < numModules; ++k) same = same && p.isModuleOn ((ModuleId) k) == (k % 3 == 0);
+            expect (same, "selecting " + juce::String (i) + " then " + juce::String (j) + " changes no on/off state");
+        }
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -877,6 +935,7 @@ int main()
     testEffects();
     testGlobalMixLatency();
     testFixedLatency();
+    testCardOnStates();
     testChamber();
     std::cout << checks - failures << " / " << checks << " checks passed" << std::endl;
     return failures == 0 ? 0 : 1;
