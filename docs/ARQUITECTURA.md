@@ -95,3 +95,18 @@ Puntos a tener en cuenta para afinar:
 - `tests/DspTests.cpp`: 2754 comprobaciones. Incluyen null test, aliasing (Blackman-Harris, −87 dB en banda audible), niveles de tape/BBD, convolución, cada ley de la cámara, inyección de color, y las nuevas leyes de materia: sub → obsidiana, aire → blanco, se hunde/flota, el silencio contrae, la fragmentación separa.
 - `pluginval` con exigencia 5 en local y en CI (Windows).
 - `tools/Snapshot`: capturas de la UI y de la cámara con `--tone sub|bright`, `--quiet` y `--set param=valor`. Con `--scene` exporta los uniforms para comparar GPU y CPU.
+
+## 7. Deuda de accesibilidad conocida
+
+**Harbor Blue no cumple WCAG 4.5:1 en texto secundario ni tenue.** Es una decisión consciente (diciembre 2026), no un descuido: se prefirió conservar el azul medio del skin. Sus superficies se oscurecieron solo un 3 %, y el punto de las perillas se aclaró a `#FBF6EE`.
+
+Contraste medido sobre las tarjetas, peor caso entre `face` y `faceLight`:
+
+| Nivel | Color | Contraste | WCAG |
+| --- | --- | --- | --- |
+| Texto principal | `#F5ECDC` | 4.65:1 | cumple 4.5:1 |
+| Texto secundario | `#D8CBB2` | 3.40:1 | no cumple 4.5:1 |
+| Texto tenue | `#A9B6C6` | 2.65:1 | no cumple 4.5:1 |
+| Punto de perilla | `#FBF6EE` | 3.33:1 | cumple 3:1 |
+
+Cumplir en los tres niveles exige oscurecer las superficies ~35 %, o dejar un solo color de texto. Los otros tres skins no tienen esta excepción. Para que los diez colores de efecto sigan distinguiéndose en este skin (`tools/palette_check.py`), el tono de wider pasó de `#BF6BFF` a `#C36BFF`.
