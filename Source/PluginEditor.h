@@ -8,8 +8,10 @@
 #include "ui/SignalFlow.h"
 #include "ui/MatterVisualizer.h"
 #include "ui/Panels.h"
+#include "ui/ShadowLayer.h"
 
-/** Magic Dealr editor - "w Dealr" neumorphic layout in three bands:
+/** Magic Dealr editor - "w Dealr" hardware: a smoked polycarbonate chassis over the main board, frosted module plates
+    (top bar, centre band, macro bar) and a cartridge bay for the effect cards, in three bands:
     top bar (brand menu, presets, dice, A/B, undo, mark), the ten effect cards (drag to reorder),
     the centre band (Matter Chamber + the selected effect) and the macro bar (4 macros, input / mix / output). */
 class MagicDealrAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -32,7 +34,7 @@ public:
     void updatePhysics();                                                // chamber laws from the chain
 
 private:
-    struct Panel { juce::Rectangle<int> bounds; juce::String title; };
+    struct Panel { juce::Rectangle<int> bounds; juce::String title; std::vector<juce::Rectangle<float>> windows; };
 
     /** Holds every widget at the base size; the editor scales it with a transform. */
     class Surface : public juce::Component
@@ -51,7 +53,14 @@ private:
     void timerCallback() override;
 
     void layout();
-    void drawBackground (juce::Graphics& g);
+    void drawBackground (juce::Graphics& g, float scale);
+    /** Lays the main board out under the controls and renders what the chassis and the modules show of it.
+        Rendered at the next half step above `scale` and kept while the editor shrinks or grows within it. */
+    void renderBoard (float scale);
+
+    // The main board seen through the smoked chassis (sharper) and the module plates (further, more frosted).
+    juce::Image boardThroughChassis, boardThroughModules;
+    float boardScale = 0.0f;
     void showBrandMenu();
     void showPresetMenu();
     void showSaveDialog();
@@ -77,8 +86,10 @@ private:
     EditorTooltips tooltips { *this };
 
     Surface surface { *this };
+    md::ui::ShadowLayer shadowLayer;
     std::vector<Panel> panels;
     juce::Rectangle<int> brandArea, markArea;
+    juce::Rectangle<float> cardBay, chamberWindow, meterWindow;   // cut-outs: the cartridge bay, the chamber's display window
 
     // Top bar
     md::ui::HotspotButton brandMenu;

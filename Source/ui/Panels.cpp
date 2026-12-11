@@ -1,6 +1,7 @@
 #include "Panels.h"
 #include "../Text.h"
 #include "FxColours.h"
+#include "DepthPainter.h"
 #include "../dsp/Library.h"
 
 namespace md::ui
@@ -46,6 +47,7 @@ void ModulePanel::addSpaceMenu (juce::ComboBox& box, const juce::StringArray& na
 
 ModulePanel::ModulePanel (MagicDealrAudioProcessor& p) : processor (p)
 {
+    addAndMakeVisible (shadowLayer, 0);   // behind the panel's controls: their shadows
     addAndMakeVisible (onButton);
     addAndMakeVisible (moreButton);
     moreButton.onClick = [this] { showPage (! showingMore); };
@@ -141,6 +143,7 @@ void ModulePanel::showPage (bool more)
 
 void ModulePanel::resized()
 {
+    shadowLayer.setBounds (getLocalBounds());
     auto r = getLocalBounds().reduced (20, 14);
     auto header = r.removeFromTop (84);
     onButton.setBounds (header.removeFromRight (74).removeFromTop (40));
@@ -177,62 +180,55 @@ void ModulePanel::resized()
 
 void ModulePanel::paint (juce::Graphics& g)
 {
+    // The selected effect comes up on the panel's display (Z-1 window, backlit): its name, its group tag in the
+    // effect's colour, and what it does. Its controls stand on the plate below; the page note is printed.
+    const auto& m = theme::materials();
+    using DP = DepthPainter;
     const auto& mod = info (current);
     auto r = getLocalBounds().toFloat().reduced (20.0f, 14.0f);
     auto header = r.removeFromTop (84.0f).withTrimmedRight (86.0f);
 
-    const auto hue = fxcolours::forSkin (current);
     const bool isOn = processor.isModuleOn (current);
     shownOn = isOn;
 
-    // Name: lit in the effect's colour while it runs, with a soft glow behind the letters.
-    auto titleArea = header.removeFromTop (34.0f);
-    const auto titleFont = panelFont (*this, 26.0f, isOn ? CustomLookAndFeel::Weight::Regular : CustomLookAndFeel::Weight::Light);
-    if (isOn && ! fxcolours::isLightSkin())
-    {
-        juce::GlyphArrangement glyphs;
-        glyphs.addLineOfText (titleFont, mod.name, titleArea.getX(), titleArea.getCentreY() + titleFont.getAscent() * 0.38f);
-        juce::Path letters;
-        glyphs.createPath (letters);
-        juce::DropShadow (fxcolours::glow (current).withAlpha (0.55f), 14, {}).drawForPath (g, letters);
-    }
-    g.setColour (isOn ? hue : colours::text);
-    g.setFont (titleFont);
-    g.drawText (mod.name, titleArea, juce::Justification::centredLeft, true);
+    const auto panel = DP::drawLCD (g, header.withTrimmedBottom (6.0f).withTrimmedLeft (-6.0f), 6.0f);
+    auto content = panel.reduced (12.0f, 6.0f);
 
-    // Group tag, in the effect's colour
+    // Group tag: an inverted block in the effect's colour, right-aligned on the first line.
+    auto line1 = content.removeFromTop (25.0f);
     {
         const auto tag = juce::String (groupName (mod.group)).toUpperCase();
-        const auto f = panelFont (*this, 10.5f, CustomLookAndFeel::Weight::Medium);
-        auto pill = header.removeFromTop (20.0f).withWidth (juce::GlyphArrangement::getStringWidth (f, tag) + 1.6f * (float) tag.length() + 20.0f);
-        g.setColour (hue.withAlpha (isOn ? 0.18f : 0.10f));
-        g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
-        g.setColour (hue.withAlpha (isOn ? 0.9f : 0.45f));
-        g.drawRoundedRectangle (pill.reduced (0.5f), pill.getHeight() * 0.5f, 1.0f);
-        g.setColour (isOn ? hue : hue.interpolatedWith (colours::textDim, 0.4f));
-        CustomLookAndFeel::drawSpacedText (g, tag, pill.reduced (10.0f, 0.0f), f, 1.6f, juce::Justification::centredLeft);
-    }
+        const auto f = panelFont (*this, 9.5f, CustomLookAndFeel::Weight::Medium);
+        const float tw = juce::GlyphArrangement::getStringWidth (f, tag) + 1.4f * (float) tag.length() + 14.0f;
+        const auto block = line1.removeFromRight (tw).withSizeKeepingCentre (tw, 15.0f);
+        const auto hue = m.positiveLcd ? fxcolours::ink (current) : fxcolours::glow (current);
+        g.setColour (hue.withAlpha (isOn ? 0.92f : 0.35f));
+        g.fillRect (block);
+        g.setColour (m.glass);
+        CustomLookAndFeel::drawSpacedText (g, tag, block.reduced (7.0f, 0.0f), f, 1.4f, juce::Justification::centredLeft);
 
-    header.removeFromTop (6.0f);
-    g.setColour (colours::textDim);
-    g.setFont (panelFont (*this, 12.5f));
-    g.drawFittedText (utf8 (mod.description), header.toNearestInt(), juce::Justification::topLeft, 2, 0.9f);
+        // Which page is showing, beside the tag.
+        const int extra = countControls (true);
+        const auto note = showingMore ? juce::String ("ajuste fino") : (extra > 0 ? "+" + juce::String (extra) + " en «más»"_u : juce::String());
+        g.setColour (m.lcdDim);
+        g.setFont (panelFont (*this, 10.0f, CustomLookAndFeel::Weight::Regular));
+        g.drawText (note, line1.removeFromRight (90.0f).withTrimmedRight (8.0f), juce::Justification::centredRight, true);
+    }
+    DP::drawLCDText (g, mod.name, line1, panelFont (*this, 21.0f, CustomLookAndFeel::Weight::Regular), isOn ? m.lcdInk : m.lcdDim,
+                     juce::Justification::centredLeft);
+
+    content.removeFromTop (2.0f);
+    g.setColour (isOn ? m.lcdDim.interpolatedWith (m.lcdInk, 0.35f) : m.lcdDim);
+    g.setFont (panelFont (*this, 11.5f, CustomLookAndFeel::Weight::Regular));
+    g.drawFittedText (utf8 (mod.description), content.toNearestInt(), juce::Justification::topLeft, 2, 0.9f);
+
+    DP::drawLCDGlass (g, panel, 4.5f);
 
     if (current == ModuleId::reverb && ! md::library::available())
-    {
-        g.setColour (colours::textFaint);
-        g.setFont (panelFont (*this, 11.0f));
-        g.drawText (utf8 ("biblioteca de espacios no encontrada: la convolución usa el motor algorítmico"),
-                    r.removeFromBottom (16.0f).translated (0.0f, -30.0f), juce::Justification::centredLeft, true);
-    }
+        DP::drawPrint (g, utf8 ("biblioteca de espacios no encontrada: la convolución usa el motor algorítmico"),
+                       r.removeFromBottom (16.0f).translated (0.0f, -30.0f), panelFont (*this, 11.0f, CustomLookAndFeel::Weight::Regular),
+                       m.printDim, juce::Justification::centredLeft);
 
-    // Which page is showing.
-    auto bottom = r.removeFromBottom (32.0f).withTrimmedRight (100.0f);
-    g.setColour (colours::textFaint);
-    g.setFont (panelFont (*this, 11.5f));
-    const int extra = countControls (true);
-    g.drawText (showingMore ? "ajuste fino" : (extra > 0 ? juce::String (extra) + (extra == 1 ? " control más en «más»"_u : " controles más en «más»"_u) : juce::String()),
-                bottom, juce::Justification::centredLeft, true);
 }
 
 //==============================================================================
@@ -250,36 +246,57 @@ void LevelMeter::push (float inL, float inR, float outL, float outR, float limit
 
 void LevelMeter::paint (juce::Graphics& g)
 {
+    // Four LED ladders (input L R, output L R) behind a smoked window sunk into the plate, and the limiter's LED.
+    const auto& m = theme::materials();
+    using DP = DepthPainter;
     auto r = getLocalBounds().toFloat().reduced (2.0f, 4.0f);
-    const float barW = 5.0f, gap = 3.0f, groupGap = 9.0f;
     auto captions = r.removeFromBottom (14.0f);
-    float x = r.getX();
+    const auto window = r.withTrimmedTop (8.0f);
+    DP::drawRecessed (g, window, 4.0f, juce::Colour (0xff0b0b0e));
 
-    for (int pair = 0; pair < 2; ++pair)
+    auto inner = window.reduced (5.0f, 5.0f);
+    const int segments = 16;
+    const float colW = 5.0f, gap = 2.5f, groupGap = 7.0f;
+    const float totalW = 4.0f * colW + 2.0f * gap + groupGap;
+    float x = inner.getCentreX() - totalW * 0.5f;
+    const float segH = (inner.getHeight() - (float) (segments - 1) * 1.4f) / (float) segments;
+    const auto led = m.led;
+    const auto hot = juce::Colour (0xffff4a3a);
+
+    for (int col = 0; col < 4; ++col)
     {
-        for (int ch = 0; ch < 2; ++ch)
+        const float v = levels[(size_t) col];
+        for (int i = 0; i < segments; ++i)
         {
-            const auto bar = juce::Rectangle<float> (x, r.getY(), barW, r.getHeight());
-            g.setColour (colours::insetTop);
-            g.fillRoundedRectangle (bar, barW * 0.5f);
-            const float v = levels[(size_t) (pair * 2 + ch)];
-            const auto fill = bar.withTop (bar.getBottom() - bar.getHeight() * v);
-            g.setColour (v > 0.97f ? colours::accent.brighter (0.4f) : colours::accent.withAlpha (0.85f));
-            g.fillRoundedRectangle (fill, barW * 0.5f);
-            x += barW + gap;
+            const auto seg = juce::Rectangle<float> (x, inner.getBottom() - (float) (i + 1) * segH - (float) i * 1.4f, colW, segH);
+            const float threshold = (float) i / (float) segments;
+            const float on = juce::jlimit (0.0f, 1.0f, (v - threshold) * (float) segments);   // the top segment fades in
+            const auto colour = i >= segments - 2 ? hot : (i >= segments - 5 ? led.interpolatedWith (juce::Colours::white, 0.35f) : led);
+            g.setColour (colour.withMultipliedBrightness (0.45f).withAlpha (0.45f));
+            g.fillRect (seg);
+            if (on > 0.0f)
+            {
+                g.setColour (colour.withAlpha (0.25f * on));
+                g.fillRect (seg.expanded (1.2f));
+                g.setColour (colour.interpolatedWith (juce::Colours::white, 0.25f).withAlpha (on));
+                g.fillRect (seg);
+            }
         }
-        g.setColour (colours::textFaint);
-        g.setFont (juce::FontOptions (9.5f));
-        g.drawText (pair == 0 ? "ent" : "sal", juce::Rectangle<float> (x - 2.0f * (barW + gap) - 4.0f, captions.getY(), 2.0f * (barW + gap) + 4.0f, 14.0f),
-                    juce::Justification::centred);
-        x += groupGap - gap;
+        x += colW + (col == 1 ? groupGap : gap);
     }
+    // The smoked lens over the ladders: a sheen on its upper half.
+    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.10f), window.getX(), window.getY(),
+                                             juce::Colours::white.withAlpha (0.0f), window.getX(), window.getCentreY(), false));
+    g.fillRoundedRectangle (window.reduced (1.5f), 3.0f);
 
-    if (reduction > 0.01f)
-    {
-        g.setColour (colours::accent.withAlpha (juce::jlimit (0.2f, 1.0f, reduction * 6.0f)));
-        g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ r.getRight() - 3.0f, r.getY() + 3.0f }));
-    }
+    // Captions printed under the window, the limiter LED above it.
+    auto* l = dynamic_cast<CustomLookAndFeel*> (&getLookAndFeel());
+    const auto f = l != nullptr ? l->font (9.0f, CustomLookAndFeel::Weight::Regular) : juce::Font (juce::FontOptions (9.0f));
+    DP::drawPrint (g, "ent", captions.withWidth (captions.getWidth() * 0.5f), f, m.printDim, juce::Justification::centred);
+    DP::drawPrint (g, "sal", captions.withTrimmedLeft (captions.getWidth() * 0.5f), f, m.printDim, juce::Justification::centred);
+    DP::drawLED (g, { window.getRight() - 3.5f, r.getY() + 1.5f }, 4.0f, hot, juce::jlimit (0.0f, 1.0f, reduction * 6.0f));
+    DP::drawPrint (g, "lim", juce::Rectangle<float> (window.getRight() - 30.0f, r.getY() - 4.0f, 22.0f, 11.0f), f.withHeight (8.0f), m.printDim,
+                   juce::Justification::centredRight);
 }
 
 } // namespace md::ui

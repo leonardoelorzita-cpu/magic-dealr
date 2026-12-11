@@ -1,5 +1,6 @@
 #include "SignalFlow.h"
 #include "FxColours.h"
+#include "DepthPainter.h"
 #include "../Text.h"
 
 namespace md::ui
@@ -71,76 +72,80 @@ int SignalFlow::slotAt (float x) const
 
 void SignalFlow::paint (juce::Graphics& g)
 {
+    // CADENA is a window in the macro plate onto the main board: the chain's lights are SMD LEDs on the signal
+    // trace (their pads, resistors and drivers are on the board, see the editor's renderBoard). This component
+    // prints the legend on the plate, draws the "orden" key, and lights the LEDs.
+    const auto& m = theme::materials();
+    using DP = DepthPainter;
     const auto r = getLocalBounds().toFloat();
 
-    // Title and the order button.
-    g.setColour (colours::textDim);
-    CustomLookAndFeel::drawSpacedText (g, "CADENA", r.withHeight (22.0f).withTrimmedLeft (2.0f), flowFont (*this, 10.5f, CustomLookAndFeel::Weight::Medium),
-                                       1.6f, juce::Justification::centredLeft);
-    CustomLookAndFeel::drawExtruded (g, button, button.getHeight() * 0.5f, button.contains (getMouseXYRelative().toFloat()) && isMouseOver());
-    g.setColour (colours::text);
-    g.setFont (flowFont (*this, 11.0f));
-    g.drawText ("orden"_u, button.withTrimmedRight (12.0f), juce::Justification::centred, false);
+    DP::drawPrint (g, "CADENA", r.withHeight (22.0f).withTrimmedLeft (2.0f), flowFont (*this, 10.5f, CustomLookAndFeel::Weight::Medium), m.print,
+                   juce::Justification::centredLeft, 1.6f);
+
+    // The "orden" key (a small keycap with its menu arrow).
     {
-        juce::Path chevron;
-        const float cx = button.getRight() - 14.0f, cy = button.getCentreY();
-        chevron.startNewSubPath (cx - 3.0f, cy - 1.5f);
-        chevron.lineTo (cx, cy + 1.5f);
-        chevron.lineTo (cx + 3.0f, cy - 1.5f);
-        g.strokePath (chevron, juce::PathStrokeType (1.2f));
+        const bool hover = button.contains (getMouseXYRelative().toFloat()) && isMouseOver();
+        const auto body = button.reduced (1.0f, 0.5f);
+        const auto shape = DP::rounded (body, 4.0f);
+        DP::drawShadow (g, shape, DP::Level::control, hover ? theme::z::hoverLift : 1.0f);
+        DP::drawKeycap (g, body, 4.0f, { m.keyCap, 0.0f, hover, true });
+        const auto face = DP::keycapFace (body, 0.0f);
+        g.setColour (m.keyInk);
+        g.setFont (flowFont (*this, 10.5f, CustomLookAndFeel::Weight::Medium));
+        g.drawText ("orden"_u, face.withTrimmedRight (12.0f), juce::Justification::centred, false);
+        juce::Path arrow;
+        const float ax = face.getRight() - 9.0f, ay = face.getCentreY() + 0.5f;
+        arrow.addTriangle (ax - 3.0f, ay - 1.8f, ax + 3.0f, ay - 1.8f, ax, ay + 1.8f);
+        g.fillPath (arrow);
     }
 
-    // The line from input to output, with a small arrow at the end.
+    // Silkscreen on the board: input and output of the trace, the direction of the signal.
     const float y = line.getCentreY();
-    g.setColour (colours::stroke.brighter (0.3f));
-    g.drawLine (line.getX(), y, line.getRight() - 4.0f, y, 1.2f);
-    juce::Path arrow;
-    arrow.addTriangle (line.getRight(), y, line.getRight() - 6.0f, y - 3.5f, line.getRight() - 6.0f, y + 3.5f);
-    g.fillPath (arrow);
-    g.setFont (flowFont (*this, 9.0f));
-    g.setColour (colours::textFaint);
-    g.drawText ("ent", juce::Rectangle<float> (line.getX() - 2.0f, y + 12.0f, 30.0f, 12.0f), juce::Justification::centredLeft, false);
-    g.drawText ("sal", juce::Rectangle<float> (line.getRight() - 28.0f, y + 12.0f, 30.0f, 12.0f), juce::Justification::centredRight, false);
+    const auto silk = juce::Colours::white.withAlpha (0.62f);
+    {
+        juce::Path arrow;
+        arrow.addTriangle (line.getRight(), y, line.getRight() - 6.0f, y - 3.2f, line.getRight() - 6.0f, y + 3.2f);
+        g.setColour (m.pads.withAlpha (0.9f));
+        g.fillPath (arrow);
+    }
+    g.setFont (flowFont (*this, 8.5f, CustomLookAndFeel::Weight::Medium));
+    g.setColour (silk);
+    g.drawText ("ENT", juce::Rectangle<float> (line.getX() - 2.0f, y + 15.0f, 30.0f, 10.0f), juce::Justification::centredLeft, false);
+    g.drawText ("SAL", juce::Rectangle<float> (line.getRight() - 28.0f, y + 15.0f, 30.0f, 10.0f), juce::Justification::centredRight, false);
 
-    const bool light = fxcolours::isLightSkin();
     for (int s = 0; s < numModules; ++s)
     {
         const auto id = (ModuleId) shownOrder[(size_t) s];
         const bool isOn = on[(size_t) id];
         const bool isDragged = dragSlot >= 0 && s == dropSlot;
-        const float x = isDragged ? dragX : slotX (s);
-        const float size = (s == hoverSlot || isDragged) ? 15.0f : 12.0f;
-        const auto dot = juce::Rectangle<float> (size, size).withCentre ({ x, y });
-        const auto hue = light ? fxcolours::forSkin (id) : fxcolours::glow (id);
+        const auto hue = fxcolours::glow (id);
+        const auto c = juce::Point<float> (slotX (s), y);
 
-        if (isOn)
+        if (isDragged)
         {
-            if (! light)
-            {
-                g.setColour (hue.withAlpha (0.22f));
-                g.fillEllipse (dot.expanded (4.0f));
-            }
-            g.setColour (hue);
-            g.fillEllipse (dot);
+            // The slot being moved: its LED is dark, its light rides with the hand above the board.
+            DP::drawLED (g, c, 8.0f, hue, 0.0f);
+            const auto lifted = juce::Point<float> (dragX, y - 2.0f);
+            DP::drawLED (g, lifted, 11.0f, hue, 1.0f);
+            continue;
         }
-        else
-        {
-            g.setColour (colours::face);
-            g.fillEllipse (dot);
-            g.setColour (fxcolours::dormant (id));
-            g.drawEllipse (dot.reduced (0.6f), 1.2f);
-        }
+
+        DP::drawLED (g, c, s == hoverSlot ? 9.5f : 8.0f, hue, isOn ? 1.0f : 0.0f);
         if (id == selected)
         {
-            g.setColour (colours::text.withAlpha (0.8f));
-            g.drawEllipse (dot.expanded (3.5f), 1.2f);
+            // The open effect: a lit ring printed round its LED (a light guide around the lens).
+            g.setColour (juce::Colours::white.withAlpha (0.85f));
+            g.drawEllipse (juce::Rectangle<float> (15.0f, 15.0f).withCentre (c), 1.1f);
+            g.setColour (hue.withAlpha (0.5f));
+            g.drawEllipse (juce::Rectangle<float> (17.5f, 17.5f).withCentre (c), 0.8f);
         }
         if (s == hoverSlot && dragSlot < 0)
         {
-            // Name of the hovered effect above the line.
-            g.setColour (colours::text);
-            g.setFont (flowFont (*this, 10.5f));
-            g.drawText (juce::String (s + 1).paddedLeft ('0', 2) + "  " + info (id).name, juce::Rectangle<float> (110.0f, 14.0f).withCentre ({ juce::jlimit (line.getX() + 55.0f, line.getRight() - 55.0f, x), y - 17.0f }),
+            // Name of the hovered effect, in silkscreen above the trace.
+            g.setColour (juce::Colours::white.withAlpha (0.9f));
+            g.setFont (flowFont (*this, 10.0f, CustomLookAndFeel::Weight::Medium));
+            g.drawText (juce::String (s + 1).paddedLeft ('0', 2) + "  " + info (id).name,
+                        juce::Rectangle<float> (110.0f, 13.0f).withCentre ({ juce::jlimit (line.getX() + 55.0f, line.getRight() - 55.0f, c.x), y - 15.0f }),
                         juce::Justification::centred, false);
         }
     }

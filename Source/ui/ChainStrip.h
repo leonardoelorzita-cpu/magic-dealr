@@ -6,7 +6,7 @@
 namespace md::ui
 {
 
-/** One effect card, framed by a glossy 1.5 px rim in the effect's own colour: on/off light, name and group, a mini amount knob (with the macro ring),
+/** One effect card: a cartridge in the bay (see paint), with on/off light, name and group, a mini amount knob (with the macro ring),
     a lock glyph when the dice can't touch it, its place in the chain (01..10) and a grip on hover.
     Two separate signals: ON = the rim glows in the effect's colour and the light is lit;
     SELECTED (open in the panel) = the card is pressed in, framed by a neutral focus ring, with a tab
@@ -47,7 +47,8 @@ public:
 
 private:
     juce::Rectangle<float> ledArea() const;
-    void drawGlossyEdge (juce::Graphics&, juce::Rectangle<float> r, float radius, juce::Colour hue, float lit, bool lightSkin);
+    float travel() const;           // how far the cartridge is pressed in (selected)
+    void updateKnobDepth();
     void showMenu();
 
     MagicDealrAudioProcessor& processor;
@@ -57,7 +58,7 @@ private:
 
     bool selected = false, on = false, locked = false, pressedOnLed = false, dragStarted = false, hovered = false;
     int slot = -1;
-    float popAmount = 0.0f, glow = 0.0f, selGlow = 0.0f, shownAmount = 0.0f;
+    float popAmount = 0.0f, glow = 0.0f, selGlow = 0.0f, shownAmount = 0.0f, knobDepth = 0.0f;
     float flipPhase = 1.0f, flipDelay = 0.0f;
     bool flipping = false;
     juce::Point<int> grabOffset;

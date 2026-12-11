@@ -27,6 +27,10 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
 
+    /** Where the light of chain slot `slot` sits (this component's coordinates): its LED is on the main board. */
+    juce::Point<float> ledCentre (int slot) const { return { slotX (slot), line.getCentreY() }; }
+    juce::Rectangle<float> getLine() const noexcept { return line; }
+
     /** The ready-made group orders (also used by the tests). */
     static std::array<int, numModules> orderForGroups (const std::array<int, numModules>& current, const std::array<Group, 3>& groups);
 

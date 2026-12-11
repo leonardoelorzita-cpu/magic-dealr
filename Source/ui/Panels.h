@@ -3,6 +3,7 @@
 #include "../PluginProcessor.h"
 #include "../Text.h"
 #include "Widgets.h"
+#include "ShadowLayer.h"
 
 namespace md::ui
 {
@@ -41,6 +42,7 @@ private:
     ModuleId current = ModuleId::rebotes;
     std::vector<Control> controls;
     bool showingMore = false, shownOn = false;
+    ShadowLayer shadowLayer;
     PillButton onButton { "activo", "enciende o apaga este efecto" };
     PillButton moreButton { "más"_u, "ajuste fino de este efecto" };
 };
