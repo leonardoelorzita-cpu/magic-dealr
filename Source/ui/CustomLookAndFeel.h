@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_data_structures/juce_data_structures.h>
+#include "DepthPainter.h"
 
 namespace md::ui
 {
@@ -123,6 +124,7 @@ public:
     juce::Rectangle<int> getTooltipBounds (const juce::String& tipText, juce::Point<int> screenPos, juce::Rectangle<int> parentArea) override;
 
 private:
+    DepthCacheScope depthCaches;   // the painter's caches live while this look (the editor) does
     juce::Typeface::Ptr light, regular, medium;
 };
 

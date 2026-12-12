@@ -10,6 +10,25 @@ namespace md::ui
 
     Shadows (drop, inner, glow) are melatonin_blur shadows kept in a small cache keyed by shape and level, so
     a control that repaints (a knob turning, a key going down) re-uses its blurred shadow instead of blurring again. */
+/** Keeps DepthPainter's caches (blurred shadows, knob caps, tiles) alive while it exists. CustomLookAndFeel holds
+    one, so the caches live exactly as long as an editor is open and are released on the message thread when the
+    last editor closes. Nothing is cached while no scope exists: everything is then drawn directly.
+
+    They must never be process-wide statics: on Windows the images are Direct2D (GPU) bitmaps, and releasing them
+    from a static destructor while the host unloads the plug-in, after JUCE has shut down, hangs the host
+    (FL Studio froze when the plug-in was removed from a channel or a mixer slot). */
+class DepthCacheScope
+{
+public:
+    DepthCacheScope();
+    ~DepthCacheScope();
+
+private:
+    struct Holder;
+    std::unique_ptr<Holder> holder;
+    JUCE_DECLARE_NON_COPYABLE (DepthCacheScope)
+};
+
 struct DepthPainter
 {
     enum class Level { recessed = -1, chassis = 0, module = 1, control = 2, pressed = 3 };

@@ -148,41 +148,73 @@ namespace
         return *slot;
     }
 
-    ShadowMap<melatonin::DropShadow>& dropCache()   { static ShadowMap<melatonin::DropShadow> m; return m; }
-    ShadowMap<melatonin::InnerShadow>& innerCache() { static ShadowMap<melatonin::InnerShadow> m; return m; }
+    /** Everything DepthPainter keeps between paints. Owned by the DepthCacheScopes (one per open editor), never
+        by a static: see DepthCacheScope. */
+    struct Caches
+    {
+        ShadowMap<melatonin::DropShadow>  drop;
+        ShadowMap<melatonin::InnerShadow> inner;
+        juce::Image gridTiles[2], noise;
+        std::unordered_map<juce::uint64, juce::Image> knobCaps;
+    };
+
+    /** The caches of the open editors, or nothing when no editor is open (then everything is drawn uncached). */
+    std::optional<juce::SharedResourcePointer<Caches>> liveCaches()
+    {
+        return juce::SharedResourcePointer<Caches>::getSharedObjectWithoutCreating();
+    }
+
+    template <typename ShadowType>
+    void renderShadow (ShadowMap<ShadowType> Caches::* which, juce::uint64 key,
+                       const std::vector<melatonin::ShadowParametersInt>& params, juce::Graphics& g, const juce::Path& shape)
+    {
+        if (const auto live = liveCaches())
+            cached (live->get().*which, key, params).render (g, shape);
+        else
+            ShadowType (params).render (g, shape);   // no editor holds the caches: blur once, keep nothing
+    }
 
     /** 1 px dark line on the right / bottom of each LCD cell, tiled in one fill. */
-    const juce::Image& pixelGridTile (bool positive)
+    juce::Image renderPixelGridTile (bool positive)
     {
-        static juce::Image tiles[2];
-        auto& t = tiles[positive ? 1 : 0];
-        if (t.isNull())
-        {
-            const int n = juce::roundToInt (theme::lcd::pixelPitch);
-            t = juce::Image (juce::Image::ARGB, n, n, true);
-            const auto line = juce::Colours::black.withAlpha (theme::lcd::pixelGrid * (positive ? 1.0f : 1.6f));
-            for (int i = 0; i < n; ++i) { t.setPixelAt (n - 1, i, line); t.setPixelAt (i, n - 1, line); }
-        }
+        const int n = juce::roundToInt (theme::lcd::pixelPitch);
+        juce::Image t (juce::Image::ARGB, n, n, true);
+        const auto line = juce::Colours::black.withAlpha (theme::lcd::pixelGrid * (positive ? 1.0f : 1.6f));
+        for (int i = 0; i < n; ++i) { t.setPixelAt (n - 1, i, line); t.setPixelAt (i, n - 1, line); }
+        return t;
+    }
+
+    juce::Image pixelGridTile (bool positive)
+    {
+        const auto live = liveCaches();
+        if (! live.has_value()) return renderPixelGridTile (positive);
+        auto& t = live->get().gridTiles[positive ? 1 : 0];
+        if (t.isNull()) t = renderPixelGridTile (positive);
         return t;
     }
 
     //--------------------------------------------------------------------------
-    const juce::Image& noiseTile()
+    juce::Image renderNoiseTile()
     {
-        static juce::Image tile = []
-        {
-            const int n = theme::grain::tileSize;
-            juce::Image img (juce::Image::ARGB, n, n, true);
-            juce::Random rng (0x5eed);
-            for (int y = 0; y < n; ++y)
-                for (int x = 0; x < n; ++x)
-                {
-                    const auto v = rng.nextBool() ? (juce::uint8) 255 : (juce::uint8) 0;
-                    img.setPixelAt (x, y, juce::Colour (v, v, v, (juce::uint8) rng.nextInt (256)));
-                }
-            return img;
-        }();
-        return tile;
+        const int n = theme::grain::tileSize;
+        juce::Image img (juce::Image::ARGB, n, n, true);
+        juce::Random rng (0x5eed);
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x)
+            {
+                const auto v = rng.nextBool() ? (juce::uint8) 255 : (juce::uint8) 0;
+                img.setPixelAt (x, y, juce::Colour (v, v, v, (juce::uint8) rng.nextInt (256)));
+            }
+        return img;
+    }
+
+    juce::Image noiseTile()
+    {
+        const auto live = liveCaches();
+        if (! live.has_value()) return renderNoiseTile();
+        auto& t = live->get().noise;
+        if (t.isNull()) t = renderNoiseTile();
+        return t;
     }
 
     /** Strokes the top (or bottom) half of a shape only: bevel lines. */
@@ -227,6 +259,17 @@ juce::Path DepthPainter::chamfered (juce::Rectangle<float> r, float k)
 }
 
 //==============================================================================
+// Cache lifetime
+//==============================================================================
+struct DepthCacheScope::Holder
+{
+    juce::SharedResourcePointer<Caches> caches;
+};
+
+DepthCacheScope::DepthCacheScope() : holder (std::make_unique<Holder>()) {}
+DepthCacheScope::~DepthCacheScope() = default;
+
+//==============================================================================
 // Shadows
 //==============================================================================
 void DepthPainter::drawShadow (juce::Graphics& g, const juce::Path& shape, std::initializer_list<Shadow> layers, float opacity)
@@ -241,7 +284,7 @@ void DepthPainter::drawShadow (juce::Graphics& g, const juce::Path& shape, std::
         addShadow (key, s, juce::Colours::black, opacity);
         params.push_back (toParams (s, juce::Colours::black, opacity));
     }
-    cached (dropCache(), key.h, params).render (g, shape);
+    renderShadow (&Caches::drop, key.h, params, g, shape);
 }
 
 void DepthPainter::drawShadow (juce::Graphics& g, const juce::Path& shape, Level level, float opacity)
@@ -264,7 +307,7 @@ void DepthPainter::drawInnerShadow (juce::Graphics& g, const juce::Path& shape, 
     key.add ((juce::uint64) 2);
     addShape (key, shape);
     addShadow (key, s, colour, 1.0f);
-    cached (innerCache(), key.h, { toParams (s, colour, 1.0f) }).render (g, shape);
+    renderShadow (&Caches::inner, key.h, { toParams (s, colour, 1.0f) }, g, shape);
 }
 
 void DepthPainter::drawGlow (juce::Graphics& g, const juce::Path& shape, juce::Colour colour, float strength)
@@ -275,7 +318,7 @@ void DepthPainter::drawGlow (juce::Graphics& g, const juce::Path& shape, juce::C
     key.add ((juce::uint64) 3);
     addShape (key, shape);
     addShadow (key, glow, colour, strength);
-    cached (dropCache(), key.h, { toParams (glow, colour, strength) }).render (g, shape);
+    renderShadow (&Caches::drop, key.h, { toParams (glow, colour, strength) }, g, shape);
 }
 
 void DepthPainter::applyGrain (juce::Graphics& g, const juce::Path& area, float amount)
@@ -691,9 +734,11 @@ namespace
         return img;
     }
 
-    const juce::Image& knobCapImage (float rc, juce::Colour cap, float scale)
+    juce::Image knobCapImage (float rc, juce::Colour cap, float scale)
     {
-        static std::unordered_map<juce::uint64, juce::Image> cache;
+        const auto live = liveCaches();
+        if (! live.has_value()) return renderKnobCap (rc, cap, scale);
+        auto& cache = live->get().knobCaps;
         KeyHash k;
         k.add (rc); k.add (scale); k.add ((juce::uint64) cap.getARGB());
         if (cache.size() > 64) cache.clear();
