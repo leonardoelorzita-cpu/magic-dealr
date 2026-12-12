@@ -30,7 +30,7 @@ namespace
 
     float toLinear (float c) { return std::pow (c, 2.2f); }
 
-    constexpr float corner = 18.0f;
+    constexpr float corner = 8.0f;    // the display panel inside its gasket (the window is drawn by the editor)
 }
 
 //==============================================================================
@@ -812,50 +812,82 @@ void MatterVisualizer::paint (juce::Graphics& g)
 
 void MatterVisualizer::paintOverlay (juce::Graphics& g)
 {
+    // The chamber is the instrument's main display, seen through a thick protective glass. The editor draws the
+    // window around it (sloped wall + black gasket); this overlay rounds the GL surface into the gasket and
+    // draws what sits on the glass: the shadow of the upper wall, the printed caption and the reflections.
     const auto bounds = getLocalBounds().toFloat();
-    const auto inner = bounds.reduced (1.0f);
     const auto accent = colours::accent;
 
-    // Round the corners of the GPU surface into the raised panel.
+    // Round the corners of the GPU surface into the gasket.
     {
         juce::Path outside;
         outside.addRectangle (bounds);
-        outside.addRoundedRectangle (inner, corner);
+        outside.addRoundedRectangle (bounds, corner);
         outside.setUsingNonZeroWinding (false);
-        g.setColour (colours::face);
+        g.setColour (juce::Colours::black);
         g.fillPath (outside);
     }
 
-    // Inner shadow: the chamber is sunk into the panel.
-    {
-        juce::Graphics::ScopedSaveState save (g);
-        juce::Path chamber;
-        chamber.addRoundedRectangle (inner, corner);
-        g.reduceClipRegion (chamber);
-        juce::Path frame;
-        frame.addRectangle (inner.expanded (40.0f));
-        frame.addRoundedRectangle (inner, corner);
-        frame.setUsingNonZeroWinding (false);
-        juce::DropShadow (juce::Colours::black.withAlpha (0.8f), 20, { 0, 6 }).drawForPath (g, frame);
+    juce::Graphics::ScopedSaveState save (g);
+    juce::Path chamber;
+    chamber.addRoundedRectangle (bounds, corner);
+    g.reduceClipRegion (chamber);
 
-        // Caption: the chamber and, in detail view, the law of the focused group.
-        auto text = inner.reduced (18.0f, 14.0f);
+    // The upper wall of the window shades the top of the glass; the glass edge is dark all round.
+    {
+        juce::Path frame;
+        frame.addRectangle (bounds.expanded (40.0f));
+        frame.addRoundedRectangle (bounds, corner);
+        frame.setUsingNonZeroWinding (false);
+        juce::DropShadow (juce::Colours::black.withAlpha (0.75f), 16, { 2, 6 }).drawForPath (g, frame);
+    }
+
+    // Caption: the chamber and, in detail view, the law of the focused group (printed on the inside of the glass).
+    {
+        auto text = bounds.reduced (18.0f, 14.0f);
         auto line = text.removeFromTop (16.0f);
         auto* lnf = dynamic_cast<CustomLookAndFeel*> (&getLookAndFeel());
-        const auto font = lnf != nullptr ? lnf->font (11.5f, CustomLookAndFeel::Weight::Regular) : juce::Font (juce::FontOptions (11.5f));
+        const auto font = lnf != nullptr ? lnf->font (11.0f, CustomLookAndFeel::Weight::Medium) : juce::Font (juce::FontOptions (11.0f));
         g.setFont (font);
-        g.setColour (juce::Colours::white.withAlpha (0.42f));
+        g.setColour (juce::Colours::white.withAlpha (0.45f));
         CustomLookAndFeel::drawSpacedText (g, "CÁMARA DE MATERIA"_u, line, font, 1.6f, juce::Justification::centredLeft);
         if (focusGroup >= 0)
         {
             g.setColour ((focusColour.isTransparent() ? accent.brighter (0.6f) : focusColour).withAlpha (0.9f));
             g.drawText (focusName + "  ·  "_u + lawOf (focusGroup), line, juce::Justification::centredRight);
         }
+        // Graticule ticks in the corners, as on a scope's glass.
+        g.setColour (juce::Colours::white.withAlpha (0.16f));
+        const auto in = bounds.reduced (14.0f);
+        for (auto c : { in.getTopLeft(), in.getTopRight(), in.getBottomLeft(), in.getBottomRight() })
+        {
+            const float sx = c.x < bounds.getCentreX() ? 1.0f : -1.0f, sy = c.y < bounds.getCentreY() ? 1.0f : -1.0f;
+            g.fillRect (juce::Rectangle<float> (12.0f, 1.0f).withPosition (sx > 0 ? c.x : c.x - 12.0f, sy > 0 ? c.y : c.y - 1.0f));
+            g.fillRect (juce::Rectangle<float> (1.0f, 12.0f).withPosition (sx > 0 ? c.x : c.x - 1.0f, sy > 0 ? c.y : c.y - 12.0f));
+        }
     }
 
-    // 1 px rim lit by the accent.
-    g.setColour (accent.withAlpha (0.45f));
-    g.drawRoundedRectangle (inner.reduced (0.5f), corner, 1.0f);
+    // Reflections on the cover glass: one broad diagonal band and a thin streak, both faint.
+    {
+        const float h = bounds.getHeight(), x0 = bounds.getX() + bounds.getWidth() * 0.16f;
+        juce::Path band;
+        band.addQuadrilateral (x0, bounds.getY(), x0 + h * 0.42f, bounds.getY(), x0 - h * 0.18f, bounds.getBottom(), x0 - h * 0.60f, bounds.getBottom());
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.075f), x0, bounds.getY(),
+                                                 juce::Colours::white.withAlpha (0.01f), x0 - h * 0.4f, bounds.getBottom(), false));
+        g.fillPath (band);
+        juce::Path streak;
+        const float x1 = x0 + h * 0.58f;
+        streak.addQuadrilateral (x1, bounds.getY(), x1 + 9.0f, bounds.getY(), x1 - h * 0.6f + 9.0f, bounds.getBottom(), x1 - h * 0.6f, bounds.getBottom());
+        g.setColour (juce::Colours::white.withAlpha (0.035f));
+        g.fillPath (streak);
+        // The top edge of the glass catches the light.
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.14f), bounds.getX(), bounds.getY(),
+                                                 juce::Colours::white.withAlpha (0.0f), bounds.getX(), bounds.getY() + 10.0f, false));
+        g.fillRect (bounds.withHeight (10.0f));
+    }
+
+    g.setColour (juce::Colours::black.withAlpha (0.9f));
+    g.drawRoundedRectangle (bounds.reduced (0.5f), corner, 1.0f);
 }
 
 } // namespace md::ui

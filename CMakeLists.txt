@@ -36,6 +36,23 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# melatonin_blur: fast cached drop / inner shadows for the depth system (Source/ui/DepthPainter).
+# ---------------------------------------------------------------------------
+set(MAGIC_DEALR_MELATONIN_BLUR_TAG "v1.4" CACHE STRING "melatonin_blur git tag to fetch")
+if(DEFINED MELATONIN_BLUR_DIR AND EXISTS "${MELATONIN_BLUR_DIR}/CMakeLists.txt")
+    add_subdirectory("${MELATONIN_BLUR_DIR}" "${CMAKE_BINARY_DIR}/melatonin_blur")
+else()
+    include(FetchContent)
+    FetchContent_Declare(melatonin_blur
+        GIT_REPOSITORY https://github.com/sudara/melatonin_blur.git
+        GIT_TAG        ${MAGIC_DEALR_MELATONIN_BLUR_TAG}
+        GIT_SHALLOW    TRUE
+        GIT_PROGRESS   TRUE
+        SOURCE_DIR     ${CMAKE_BINARY_DIR}/_deps/melatonin_blur)   # JUCE needs the folder named after the module
+    FetchContent_MakeAvailable(melatonin_blur)
+endif()
+
+# ---------------------------------------------------------------------------
 # Signalsmith Stretch (MIT): spectral pitch shifting for the Pitch module.
 # SYSTEM keeps its headers out of our warning flags.
 # ---------------------------------------------------------------------------
@@ -83,7 +100,10 @@ set(MAGIC_DEALR_PLUGIN_SOURCES
     Source/ui/SignalFlow.cpp
     Source/ui/MatterVisualizer.cpp
     Source/ui/MatterScene.cpp
-    Source/ui/Panels.cpp)
+    Source/ui/Panels.cpp
+    Source/ui/DepthPainter.cpp
+    Source/ui/ShadowLayer.cpp
+    Source/ui/CircuitBoard.cpp)
 
 if(MAGIC_DEALR_BUILD_PLUGIN)
 juce_add_plugin(MagicDealr
@@ -118,6 +138,7 @@ target_compile_definitions(MagicDealr PUBLIC
 target_link_libraries(MagicDealr
     PRIVATE
         MagicDealrData
+        melatonin_blur
         signalsmith-stretch
         juce::juce_audio_utils
         juce::juce_audio_processors
@@ -141,7 +162,7 @@ if(MAGIC_DEALR_BUILD_TESTS)
     target_compile_definitions(MagicDealrTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
     target_compile_definitions(MagicDealrTests PRIVATE JucePlugin_Name="Magic Dealr" JucePlugin_VersionString="0.1.0")
     target_link_libraries(MagicDealrTests
-        PRIVATE MagicDealrData signalsmith-stretch juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_opengl
+        PRIVATE MagicDealrData melatonin_blur signalsmith-stretch juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_opengl
         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
     add_test(NAME Dsp COMMAND MagicDealrTests)
 endif()
@@ -192,6 +213,6 @@ if(MAGIC_DEALR_BUILD_TOOLS)
         JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 MAGIC_DEALR_SNAPSHOT_TOOL=1
         JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="Magic Dealr" JucePlugin_VersionString="0.1.0")
     target_link_libraries(MagicDealrSnapshot
-        PRIVATE MagicDealrData signalsmith-stretch juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_opengl
+        PRIVATE MagicDealrData melatonin_blur signalsmith-stretch juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_opengl
         PUBLIC juce::juce_recommended_config_flags)
 endif()

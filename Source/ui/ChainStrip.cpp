@@ -2,13 +2,14 @@
 #include "../Text.h"
 #include "Widgets.h"
 #include "FxColours.h"
+#include "DepthPainter.h"
 
 namespace md::ui
 {
 
 namespace
 {
-    constexpr int shadowPad = 8;   // room around each card for its neumorphic shadow
+    constexpr int shadowPad = 8;   // room around each card for its shadow (the cards cast their own: they move)
 
     juce::Font cardFont (juce::Component& c, float h, CustomLookAndFeel::Weight w)
     {
@@ -70,7 +71,7 @@ void ModuleCard::refresh()
     const bool nowLocked = processor.isLocked (id);
     const float eff = processor.getEffectiveAmount (id);
     if (std::abs (eff - shownAmount) > 0.01f) { shownAmount = eff; repaint(); }
-    amount.getProperties().set ("tintColour", (juce::int64) fxcolours::forSkin (id).getARGB());
+    amount.getProperties().set ("tintColour", (juce::int64) fxcolours::glow (id).getARGB());   // light: always the luminous tone
 
     updateModRing();   // macros may have moved
 
@@ -78,6 +79,7 @@ void ModuleCard::refresh()
     {
         glow = nowOn ? 1.0f : 0.0f;
         selGlow = selected ? 1.0f : 0.0f;
+        updateKnobDepth();
     }
 
     if (nowOn != on || nowLocked != locked)
@@ -133,152 +135,118 @@ bool ModuleCard::animate (float dt)
         moving = true;
     }
 
+    updateKnobDepth();
     if (moving) repaint();
     return moving;
 }
 
-void ModuleCard::paint (juce::Graphics& g)
+// The card is an effect cartridge standing in the bay: a moulded keycap (Z2) with the effect's light pipe on its
+// left edge, its on/off LED, the name printed on the cap and the amount knob in its light ring.
+// ON = the LED and the light pipe light up in the effect's colour (brighter the harder it works).
+// SELECTED (open in the panel) = the cartridge is pressed in (Z3: it drops, its shadow shrinks) and the tab
+// under it lights. Dragging lifts it off the bay (bigger, softer shadow).
+float ModuleCard::travel() const
 {
-    auto r = getLocalBounds().toFloat().reduced ((float) shadowPad);
-    const float radius = 14.0f;
-    const bool lightSkin = fxcolours::isLightSkin();
-    const auto hue = fxcolours::forSkin (id);                              // readable tone: light, label
-    const auto edgeHue = lightSkin ? fxcolours::ink (id) : fxcolours::glow (id);
+    return dragging ? 0.0f : juce::jlimit (0.0f, 1.0f, selGlow);
+}
 
-    // ON only drives the colour glow (by how hard the effect works); SELECTED has its own, neutral language
-    // (pressed-in card, focus ring, tab), so an unselected card never looks "more open" than the open one.
-    const float lit = juce::jlimit (0.0f, 1.0f, glow * (0.62f + 0.38f * juce::jlimit (0.0f, 1.0f, shownAmount)));
-
-    // Selected: a focus ring around the card (drawn before it, in the shadow margin).
-    if (selGlow > 0.01f)
+void ModuleCard::updateKnobDepth()
+{
+    // The knob is mounted on the cap: it goes down with it.
+    const float y = travel() * theme::keycap::travel;
+    if (std::abs (y - knobDepth) > 0.05f)
     {
-        g.setColour (colours::text.withAlpha (0.55f * selGlow));
-        g.drawRoundedRectangle (r.expanded (3.5f), radius + 3.5f, 1.4f);
-    }
-
-    if (selGlow > 0.5f && ! dragging) CustomLookAndFeel::drawInset (g, r, radius);
-    else CustomLookAndFeel::drawRaised (g, r, radius, dragging ? 0.9f : 0.5f);
-
-    if (glow > 0.01f)
-    {
-        // A breath of the hue inside the card, from the light towards the name.
-        juce::ColourGradient wash (hue.withAlpha ((lightSkin ? 0.10f : 0.13f) * glow), r.getX(), r.getCentreY(),
-                                   hue.withAlpha (0.0f), r.getX() + r.getWidth() * 0.75f, r.getCentreY(), false);
-        g.setGradientFill (wash);
-        g.fillRoundedRectangle (r, radius);
-    }
-
-    drawGlossyEdge (g, r, radius, edgeHue, lit, lightSkin);
-
-    // On / off light
-    const auto led = ledArea();
-    const float grow = 1.0f + 0.45f * popAmount * (2.0f - popAmount);
-    const auto dot = juce::Rectangle<float> (8.0f * grow, 8.0f * grow).withCentre (led.getCentre());
-    if (on)
-    {
-        const auto ledHue = lightSkin ? hue : fxcolours::glow (id);
-        g.setGradientFill (juce::ColourGradient (ledHue.withAlpha ((lightSkin ? 0.22f : 0.38f) * glow), dot.getCentreX(), dot.getCentreY(),
-                                                 ledHue.withAlpha (0.0f), dot.getCentreX() + dot.getWidth() * 1.6f, dot.getCentreY(), true));
-        g.fillEllipse (dot.expanded (dot.getWidth() * 1.2f));
-        g.setColour (ledHue);
-        g.fillEllipse (dot);
-        g.setColour (juce::Colours::white.withAlpha (0.55f));   // specular glint on the light
-        g.fillEllipse (juce::Rectangle<float> (dot.getWidth() * 0.34f, dot.getHeight() * 0.3f)
-                           .withCentre (dot.getCentre().translated (-dot.getWidth() * 0.16f, -dot.getHeight() * 0.18f)));
-    }
-    else
-    {
-        g.setColour (fxcolours::dormant (id).withAlpha (0.9f));
-        g.drawEllipse (dot.reduced (0.5f), 1.2f);
-    }
-
-    // Name and group
-    auto textArea = r.withTrimmedLeft (36.0f).withTrimmedRight (58.0f);
-    const auto nameColour = on ? colours::textDim.interpolatedWith (hue, juce::jlimit (0.0f, 1.0f, 0.35f + 0.65f * lit))
-                               : colours::textDim.interpolatedWith (colours::text, 0.6f * selGlow);
-    g.setColour (nameColour);
-    g.setFont (cardFont (*this, 15.0f, on ? CustomLookAndFeel::Weight::Medium : CustomLookAndFeel::Weight::Regular));
-    g.drawText (info (id).name, textArea.withY (r.getY() + 9.0f).withHeight (20.0f), juce::Justification::centredLeft, true);
-    g.setColour (colours::textFaint);
-    g.setFont (cardFont (*this, 11.0f, CustomLookAndFeel::Weight::Light));
-    g.drawText (groupName (info (id).group), textArea.withY (r.getY() + 30.0f).withHeight (15.0f), juce::Justification::centredLeft, true);
-
-    if (locked)
-        glyphs::lock (g, juce::Rectangle<float> (10.0f, 12.0f).withCentre ({ r.getRight() - 64.0f, r.getCentreY() }), true, colours::textDim);
-
-    // Place in the chain, and a grip that appears on hover (hold and drag to reorder).
-    if (slot >= 0)
-    {
-        g.setColour ((selected ? colours::text : colours::textFaint).withAlpha (selected ? 0.9f : 0.75f));
-        g.setFont (cardFont (*this, 9.5f, CustomLookAndFeel::Weight::Medium));
-        g.drawText (juce::String (slot + 1).paddedLeft ('0', 2), juce::Rectangle<float> (24.0f, 12.0f).withPosition (r.getX() + 9.0f, r.getY() + 4.0f),
-                    juce::Justification::centredLeft, false);
-    }
-    if (hovered || dragging)
-    {
-        g.setColour (colours::textDim.withAlpha (dragging ? 0.9f : 0.6f));
-        for (int row = 0; row < 3; ++row)
-            for (int col = 0; col < 2; ++col)
-                g.fillEllipse (r.getX() + 4.0f + (float) col * 3.6f, r.getBottom() - 19.0f + (float) row * 4.2f, 2.0f, 2.0f);
-    }
-
-    // Selected: a short tab in the effect's colour under the card.
-    if (selGlow > 0.01f)
-    {
-        const auto tab = juce::Rectangle<float> (28.0f * selGlow, 3.0f).withCentre ({ r.getCentreX(), r.getBottom() + 5.5f });
-        g.setColour (hue.withAlpha (0.9f * selGlow));
-        g.fillRoundedRectangle (tab, 1.5f);
+        knobDepth = y;
+        amount.setTransform (juce::AffineTransform::translation (0.0f, y));
     }
 }
 
-void ModuleCard::drawGlossyEdge (juce::Graphics& g, juce::Rectangle<float> r, float radius, juce::Colour hue, float lit, bool lightSkin)
+void ModuleCard::paint (juce::Graphics& g)
 {
-    const auto edge = r.reduced (0.75f);
-    juce::Path outline;
-    outline.addRoundedRectangle (edge, radius - 0.75f);
+    const auto& m = theme::materials();
+    using DP = DepthPainter;
+    const auto body = getLocalBounds().toFloat().reduced ((float) shadowPad);
+    const float radius = theme::keycap::radius + 3.0f;
+    const auto shape = DP::rounded (body, radius);
+    const float t = travel();
+    const auto hue = fxcolours::glow (id);   // emitted light: the luminous tone on every edition
 
-    // Bloom: a soft halo of the hue that spreads past the edge (weaker on the light skin).
-    if (lit > 0.01f)
+    // How hard the effect works, as light.
+    const float lit = juce::jlimit (0.0f, 1.0f, glow * (0.62f + 0.38f * juce::jlimit (0.0f, 1.0f, shownAmount)));
+
+    // Shadow on the bay floor (inside the card's own margin).
+    if (dragging)       DP::drawShadow (g, shape, { theme::card::liftedAmbient, theme::card::liftedContact });
+    else if (t > 0.5f)  DP::drawShadow (g, shape, { theme::z::pressedAmbient, theme::z::pressedContact });
+    else                DP::drawShadow (g, shape, { theme::card::ambient, theme::card::contact }, hovered ? theme::z::hoverLift : 1.0f);
+    if (lit > 0.01f)    DP::drawGlow (g, shape, hue, 0.35f * lit);
+
+    DP::drawKeycap (g, body, radius, { m.keyCap, t, hovered, true });
+    const auto face = DP::keycapFace (body, t);
+
+    // The light pipe: a clear rod set in the cap's left edge, lit from inside.
     {
-        const float bloom = lit * (lightSkin ? 0.8f : 1.0f);
-        const float widths[] { 13.0f, 9.0f, 5.5f, 3.0f };
-        const float alphas[] { 0.035f, 0.06f, 0.11f, 0.22f };
-        for (int i = 0; i < 4; ++i)
+        const auto pipe = juce::Rectangle<float> (face.getX() + 4.0f, face.getY() + 7.0f, 3.6f, face.getHeight() - 14.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.fillRoundedRectangle (pipe.expanded (1.0f), 2.4f);
+        const auto dark = fxcolours::dormant (id).withMultipliedBrightness (0.7f);
+        g.setGradientFill (juce::ColourGradient (dark.interpolatedWith (hue.interpolatedWith (juce::Colours::white, 0.45f), lit), pipe.getX(), pipe.getY(),
+                                                 dark.interpolatedWith (hue, lit), pipe.getX(), pipe.getBottom(), false));
+        g.fillRoundedRectangle (pipe, 1.8f);
+        g.setColour (juce::Colours::white.withAlpha (0.35f + 0.3f * lit));
+        g.fillRect (pipe.withWidth (1.0f).reduced (0.0f, 2.0f).translated (0.8f, 0.0f));
+    }
+
+    // On / off LED (it is also the switch: click it).
+    {
+        const float grow = 1.0f + 0.3f * popAmount * (2.0f - popAmount);
+        DP::drawLED (g, ledArea().getCentre().translated (0.0f, t * theme::keycap::travel), 7.0f * grow, hue, on ? juce::jmax (0.35f, lit) : 0.0f);
+    }
+
+    // The amount knob's shadow on the cap.
+    {
+        const auto sb = amount.getBounds().toFloat();
+        const float d = juce::jmin (sb.getWidth(), sb.getHeight()) - CustomLookAndFeel::knobMargin;
+        juce::Path k;
+        k.addEllipse (juce::Rectangle<float> (d, d).withCentre (sb.getCentre().translated (0.0f, knobDepth)));
+        DP::drawShadow (g, k, { theme::drop (2.5f, 4, 0.40f), theme::drop (1.0f, 1, 0.45f) });
+    }
+
+    // Print on the cap: name, group, place in the chain, the dice lock.
+    auto textArea = face.withTrimmedLeft (34.0f).withTrimmedRight (56.0f);
+    const auto ink = m.keyInk;
+    DP::drawPrint (g, info (id).name, textArea.withY (face.getY() + 7.0f).withHeight (20.0f),
+                   cardFont (*this, 15.0f, on ? CustomLookAndFeel::Weight::Medium : CustomLookAndFeel::Weight::Regular),
+                   on ? ink : ink.withAlpha (0.72f), juce::Justification::centredLeft);
+    DP::drawPrint (g, groupName (info (id).group), textArea.withY (face.getY() + 27.0f).withHeight (14.0f),
+                   cardFont (*this, 10.5f, CustomLookAndFeel::Weight::Regular), ink.withAlpha (0.55f), juce::Justification::centredLeft);
+    if (slot >= 0)
+        DP::drawPrint (g, juce::String (slot + 1).paddedLeft ('0', 2), juce::Rectangle<float> (22.0f, 10.0f).withPosition (face.getX() + 13.0f, face.getY() + 2.5f),
+                       cardFont (*this, 8.5f, CustomLookAndFeel::Weight::Medium), selected ? m.accent.interpolatedWith (ink, 0.3f) : ink.withAlpha (0.6f),
+                       juce::Justification::centredLeft);
+    if (locked)
+        glyphs::lock (g, juce::Rectangle<float> (9.0f, 11.0f).withCentre ({ face.getRight() - 62.0f, face.getCentreY() }), true, ink.withAlpha (0.75f));
+
+    // Moulded grip ridges on the cap's lower left (hold and drag to reorder): they catch the light on hover.
+    {
+        const float a = hovered || dragging ? 1.0f : 0.55f;
+        for (int i = 0; i < 3; ++i)
         {
-            g.setColour (hue.withAlpha (alphas[i] * bloom));
-            g.strokePath (outline, juce::PathStrokeType (widths[i]));
+            const float x = face.getX() + 14.0f + (float) i * 4.0f, y = face.getBottom() - 7.0f;
+            g.setColour (juce::Colours::black.withAlpha (0.22f * a));
+            g.fillRect (juce::Rectangle<float> (x, y - 3.0f, 1.0f, 6.0f));
+            g.setColour (juce::Colours::white.withAlpha (0.45f * a));
+            g.fillRect (juce::Rectangle<float> (x + 1.0f, y - 3.0f, 0.8f, 6.0f));
         }
     }
 
-    // The 1.5 px border itself: a specular gradient around the hue, from a white-hot top-left
-    // to a deeper bottom-right, like light running along a glass rim.
-    const auto dormant = fxcolours::dormant (id);
-    const auto hot = hue.interpolatedWith (juce::Colours::white, lightSkin ? 0.2f : 0.6f);
-    const auto deep = hue.darker (lightSkin ? 0.15f : 0.45f);
-    auto mixLit = [lit, dormant] (juce::Colour c, float offAlpha) { return dormant.withAlpha (offAlpha).interpolatedWith (c, lit); };
-    juce::ColourGradient rim (mixLit (hot, 0.30f), edge.getX(), edge.getY(),
-                              mixLit (deep, 0.12f), edge.getRight(), edge.getBottom(), false);
-    rim.addColour (0.45, mixLit (hue, 0.2f));
-    g.setGradientFill (rim);
-    g.strokePath (outline, juce::PathStrokeType (1.5f));
-
-    // Hot core of the lit rim: a thinner, brighter line riding on the border.
-    if (lit > 0.01f && ! lightSkin)
+    // Selected: the tab under the cartridge lights in the effect's colour (it points at the panel).
+    if (selGlow > 0.01f)
     {
-        g.setColour (hot.withAlpha (0.45f * lit));
-        g.strokePath (outline, juce::PathStrokeType (0.6f));
-    }
-
-    // Gloss: a thin white glint along the upper rim that fades towards the middle of the card.
-    {
-        juce::Graphics::ScopedSaveState save (g);
-        g.reduceClipRegion (edge.withHeight (edge.getHeight() * 0.55f).toNearestInt());
-        juce::ColourGradient glint (juce::Colours::white.withAlpha (0.07f + 0.45f * lit), edge.getX(), edge.getY(),
-                                    juce::Colours::white.withAlpha (0.0f), edge.getX(), edge.getY() + edge.getHeight() * 0.55f, false);
-        g.setGradientFill (glint);
-        juce::Path inner;
-        inner.addRoundedRectangle (edge.reduced (1.2f), radius - 2.0f);
-        g.strokePath (inner, juce::PathStrokeType (0.8f));
+        const auto tab = juce::Rectangle<float> (30.0f * selGlow, 2.6f).withCentre ({ body.getCentreX(), body.getBottom() + 4.6f });
+        g.setColour (hue.withAlpha (0.35f * selGlow));
+        g.fillRoundedRectangle (tab.expanded (2.5f, 1.8f), 2.5f);
+        g.setColour (hue.interpolatedWith (juce::Colours::white, 0.3f).withAlpha (selGlow));
+        g.fillRoundedRectangle (tab, 1.3f);
     }
 }
 

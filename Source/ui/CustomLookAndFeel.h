@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_data_structures/juce_data_structures.h>
+#include "DepthPainter.h"
 
 namespace md::ui
 {
@@ -49,8 +50,8 @@ namespace skins
     juce::ChangeBroadcaster& changes();
 }
 
-/** "w Dealr" neumorphic look: matte surfaces, soft raised/inset shadows, 1 px hairlines,
-    extruded sphere knobs and pills with bevels, and a sparing violet accent. */
+/** "w Dealr" hardware look: every control is a manufactured part drawn by DepthPainter on the five depth levels
+    of Theme.h (knob families, moulded keys with LEDs, display windows, menus on the display glass). */
 class CustomLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
@@ -64,7 +65,6 @@ public:
     juce::Font font (float height, Weight weight = Weight::Light) const;
     juce::Font titleFont (float height) const;   // spaced uppercase section titles
 
-    static void drawRaised (juce::Graphics& g, juce::Rectangle<float> r, float radius, float depth = 1.0f);
     static void drawInset (juce::Graphics& g, juce::Rectangle<float> r, float radius);
     static void drawExtruded (juce::Graphics& g, juce::Rectangle<float> r, float radius, bool highlighted);
     static void drawSpacedText (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> area,
@@ -78,6 +78,14 @@ public:
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool highlighted, bool down) override;
     void drawButtonText (juce::Graphics&, juce::TextButton&, bool highlighted, bool down) override;
     juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override;
+
+    /** Key depth: 0 = at rest (Z2), 0.5 = latched, 1 = bottomed out. Active = latched on (accent cap + glow). */
+    static float keyTravel (const juce::Button&);
+    static bool keyIsActive (const juce::Button&);
+    /** Space around a knob for its printed scale (slider size - knob diameter). */
+    static constexpr float knobMargin = 24.0f;
+    /** The recessed well a selector sits in, inside its bounds. */
+    static juce::Rectangle<float> comboWell (int w, int h);
 
     // Combo boxes & menus
     void drawComboBox (juce::Graphics&, int w, int h, bool down, int bx, int by, int bw, int bh, juce::ComboBox&) override;
@@ -107,6 +115,7 @@ public:
     juce::Font getAlertWindowFont() override;
 
     void drawTooltip (juce::Graphics&, const juce::String& text, int width, int height) override;
+    void drawCornerResizer (juce::Graphics&, int w, int h, bool isMouseOver, bool isMouseDragging) override;
 
     // Knob value readout while turning (slider popup bubble)
     void drawBubble (juce::Graphics&, juce::BubbleComponent&, const juce::Point<float>& tip, const juce::Rectangle<float>& body) override;
@@ -115,6 +124,7 @@ public:
     juce::Rectangle<int> getTooltipBounds (const juce::String& tipText, juce::Point<int> screenPos, juce::Rectangle<int> parentArea) override;
 
 private:
+    DepthCacheScope depthCaches;   // the painter's caches live while this look (the editor) does
     juce::Typeface::Ptr light, regular, medium;
 };
 

@@ -1,4 +1,6 @@
 #include "Widgets.h"
+#include "DepthPainter.h"
+#include <melatonin_blur/melatonin_blur.h>
 
 namespace md::ui
 {
@@ -32,7 +34,7 @@ Knob::Knob (juce::AudioProcessorValueTreeState& state, const juce::String& param
     attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, paramId, slider);
     if (param != nullptr)
         slider.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
-    slider.setColour (juce::TooltipWindow::textColourId, colours::accent);
+    slider.setColour (juce::TooltipWindow::textColourId, theme::materials().lcdAccent);
 }
 
 Knob::~Knob()
@@ -48,19 +50,26 @@ void Knob::resized()
     slider.setBounds (r.withSizeKeepingCentre (d, d));
 }
 
+juce::Rectangle<float> Knob::getKnobCircle() const
+{
+    const auto sb = slider.getBounds().toFloat();
+    const float d = juce::jmin (sb.getWidth(), sb.getHeight()) - CustomLookAndFeel::knobMargin;
+    return juce::Rectangle<float> (d, d).withCentre (sb.getCentre());
+}
+
 void Knob::paint (juce::Graphics& g)
 {
+    // Screen-printed legend above, value printed small below (accent while the knob is being turned).
+    const auto& m = theme::materials();
     auto r = getLocalBounds().toFloat();
-    g.setColour (colours::text);
-    g.setFont (uiFont (*this, 12.5f));
-    g.drawText (label, r.removeFromTop (16), juce::Justification::centred);
+    DepthPainter::drawPrint (g, label, r.removeFromTop (16), uiFont (*this, 12.0f, CustomLookAndFeel::Weight::Regular), m.print,
+                             juce::Justification::centred);
 
     juce::String value = formatter ? formatter (slider.getValue())
                                    : (param != nullptr ? param->getCurrentValueAsText() : juce::String (slider.getValue(), 2));
     const bool active = slider.isMouseButtonDown();
-    g.setColour (active ? colours::accent : colours::textDim);
-    g.setFont (uiFont (*this, 11.0f, CustomLookAndFeel::Weight::Regular));
-    g.drawText (value, r.removeFromBottom (15), juce::Justification::centred);
+    DepthPainter::drawPrint (g, value, r.removeFromBottom (15), uiFont (*this, 11.0f, CustomLookAndFeel::Weight::Regular),
+                             active ? m.accent.interpolatedWith (m.print, 0.25f) : m.printDim, juce::Justification::centred);
 }
 
 //==============================================================================
@@ -84,18 +93,17 @@ void PillButton::attach (juce::AudioProcessorValueTreeState& state, const juce::
 //==============================================================================
 void FlatTextButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
 {
-    auto r = getLocalBounds().toFloat();
-    g.setColour (highlighted || down ? colours::accent.darker (0.2f) : colours::text);
-    g.setFont (uiFont (*this, 14.0f, CustomLookAndFeel::Weight::Regular));
-    g.drawFittedText (getButtonText(), r.reduced (18.0f, 0.0f).toNearestInt(), juce::Justification::centred, 1, 0.8f);
-
-    const float ax = r.getRight() - 16.0f, ay = r.getCentreY();
+    // The preset name is a display window sunk into the top module (Z-1): panel, name, menu mark, glass.
+    const auto& m = theme::materials();
+    const auto panel = DepthPainter::drawLCD (g, getLocalBounds().toFloat().reduced (3.0f, 6.0f), 5.0f);
+    DepthPainter::drawLCDText (g, getButtonText(), panel.reduced (20.0f, 0.0f), uiFont (*this, 14.0f, CustomLookAndFeel::Weight::Medium),
+                               highlighted || down ? m.lcdAccent : m.lcdInk, juce::Justification::centred);
+    const float ax = panel.getRight() - 12.0f, ay = panel.getCentreY() + 0.5f;
     juce::Path arrow;
-    arrow.startNewSubPath (ax - 3.0f, ay - 1.5f);
-    arrow.lineTo (ax, ay + 1.5f);
-    arrow.lineTo (ax + 3.0f, ay - 1.5f);
-    g.setColour (colours::textDim);
-    g.strokePath (arrow, juce::PathStrokeType (1.1f));
+    arrow.addTriangle (ax - 3.2f, ay - 1.8f, ax + 3.2f, ay - 1.8f, ax, ay + 1.8f);
+    g.setColour (highlighted ? m.lcdAccent : m.lcdDim);
+    g.fillPath (arrow);
+    DepthPainter::drawLCDGlass (g, panel, 3.5f);
 }
 
 //==============================================================================
@@ -112,9 +120,8 @@ void LabeledCombo::resized()
 
 void LabeledCombo::paint (juce::Graphics& g)
 {
-    g.setColour (colours::text);
-    g.setFont (uiFont (*this, 12.5f));
-    g.drawText (caption, getLocalBounds().removeFromTop (17), juce::Justification::centred);
+    DepthPainter::drawPrint (g, caption, getLocalBounds().removeFromTop (17).toFloat(), uiFont (*this, 12.0f, CustomLookAndFeel::Weight::Regular),
+                             theme::materials().print, juce::Justification::centred);
 }
 
 //==============================================================================
